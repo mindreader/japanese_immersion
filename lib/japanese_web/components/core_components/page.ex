@@ -34,7 +34,7 @@ defmodule JapaneseWeb.CoreComponents.Page do
                 {glyph}
               </div>
             <% {:pair, japanese, english} -> %>
-              <div :if={japanese} class="tr-ja font-serif text-lg">
+              <div :if={japanese} lang="ja" class="tr-ja text-lg">
                 {japanese}
               </div>
               <div
