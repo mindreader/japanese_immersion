@@ -105,3 +105,17 @@ html[data-theme-pref="dark"] .theme-opt-dark {
 .game-text.show-kana .g-kana {
   visibility: visible;
 }
+
+/* Floating buttons that the dictionary panel (JapaneseWeb.LexiconPanel)
+   would cover while open: above its bottom sheet on a phone, left of its
+   side panel on a desktop. */
+body:has([data-lexicon-open]) .clear-of-lexicon {
+  bottom: calc(60vh + 1rem);
+}
+
+@media (min-width: 768px) {
+  body:has([data-lexicon-open]) .clear-of-lexicon {
+    bottom: 1.5rem;
+    right: 27.5rem;
+  }
+}

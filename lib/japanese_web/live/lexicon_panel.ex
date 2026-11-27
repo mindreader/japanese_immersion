@@ -1,0 +1,660 @@
+defmodule JapaneseWeb.LexiconPanel do
+  @moduledoc """
+  The in-app dictionary: a side panel (a bottom sheet on phones) showing
+  jpdbalt results (see `Japanese.Lexicon`), on the story page.
+
+  Opened by the `LexiconPanel` hook in `app.js`, which forwards the story
+  page's lookups (D, the JPDB button, Recent) as a `"lookup"` event. Every
+  link inside the panel opens another view in place: a word's kanji, a
+  kanji's components, the kanji containing it, its words filtered by one of
+  its readings, and so on. The views are kept as a stack, so Back (or
+  Backspace) returns to the previous one; closing (×, Esc) drops them all.
+
+  Calls to jpdbalt are synchronous: it is local and answers in about a
+  millisecond, and fails at once when it isn't running.
+  """
+  use JapaneseWeb, :live_component
+
+  alias Japanese.Lexicon
+
+  # Views kept for Back.
+  @max_depth 30
+  # Rows shown from a long list (an English search can match hundreds).
+  @max_rows 50
+
+  @impl Phoenix.LiveComponent
+  def mount(socket) do
+    {:ok, assign(socket, views: [], next_key: 1)}
+  end
+
+  @impl Phoenix.LiveComponent
+  def handle_event("lookup", %{"q" => q}, socket) when is_binary(q),
+    do: {:noreply, open(socket, {:lookup, q})}
+
+  def handle_event("search", %{"q" => q}, socket) when is_binary(q) do
+    if String.trim(q) == "", do: {:noreply, socket}, else: {:noreply, open(socket, {:lookup, q})}
+  end
+
+  def handle_event("entry", params, socket),
+    do: {:noreply, open(socket, {:entry, id(params), false})}
+
+  def handle_event("entry_words", params, socket),
+    do: {:noreply, open(socket, {:entry, id(params), true})}
+
+  def handle_event("kanji", %{"char" => char} = params, socket),
+    do: {:noreply, open(socket, {:kanji, char, params["kana"]})}
+
+  def handle_event("used_in", %{"char" => char}, socket),
+    do: {:noreply, open(socket, {:used_in, char})}
+
+  def handle_event("back", _params, socket) do
+    case socket.assigns.views do
+      [_current | [_ | _] = previous] -> {:noreply, assign(socket, :views, previous)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("close", _params, socket), do: {:noreply, assign(socket, :views, [])}
+
+  defp open(socket, request) do
+    view = %{key: socket.assigns.next_key, request: request, result: run(request)}
+
+    socket
+    |> assign(:views, Enum.take([view | socket.assigns.views], @max_depth))
+    |> assign(:next_key, socket.assigns.next_key + 1)
+  end
+
+  defp run({:lookup, q}), do: Lexicon.lookup(q, [])
+  defp run({:entry, id, vocabulary}), do: Lexicon.entry(id, vocabulary: vocabulary)
+
+  defp run({:kanji, char, nil}), do: Lexicon.lookup(char, mode: :kanji)
+
+  defp run({:kanji, char, kana}),
+    do: Lexicon.lookup(char, mode: :kanji, kanji_reading: kana)
+
+  defp run({:used_in, char}), do: Lexicon.lookup(char, mode: :used_in_kanji)
+
+  defp id(%{"seq" => seq, "spelling" => spelling, "reading" => reading}),
+    do: %{"seq" => seq, "spelling" => spelling, "reading" => reading}
+
+  @impl Phoenix.LiveComponent
+  def render(assigns) do
+    assigns =
+      assign(assigns,
+        current: List.first(assigns.views),
+        depth: length(assigns.views)
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      phx-hook="LexiconPanel"
+      phx-target={@myself}
+      data-lexicon-open={@current != nil}
+      data-view={@current && @current.key}
+      data-depth={@depth}
+      role="dialog"
+      aria-label="Dictionary"
+      class={[
+        "fixed z-40 flex flex-col bg-white dark:bg-zinc-900 shadow-2xl ring-1 ring-zinc-900/10 dark:ring-zinc-700",
+        "inset-x-0 bottom-0 h-[60vh] rounded-t-2xl",
+        "md:inset-x-auto md:right-0 md:top-0 md:h-full md:w-[26rem] md:rounded-none",
+        @current == nil && "hidden"
+      ]}
+    >
+      <div class="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-700 px-3 py-2">
+        <button
+          type="button"
+          phx-click="back"
+          phx-target={@myself}
+          disabled={@depth < 2}
+          title="Back (Backspace)"
+          aria-label="Back"
+          class="rounded-lg p-2 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-25"
+        >
+          <.icon name="hero-arrow-left" class="h-5 w-5" />
+        </button>
+        <form phx-submit="search" phx-target={@myself} class="flex-1">
+          <input
+            type="text"
+            name="q"
+            value=""
+            autocomplete="off"
+            placeholder="Word, romaji or English…"
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-3 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-400"
+          />
+        </form>
+        <button
+          type="button"
+          phx-click="close"
+          phx-target={@myself}
+          title="Close (Esc)"
+          aria-label="Close"
+          class="rounded-lg p-2 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          <.icon name="hero-x-mark" class="h-5 w-5" />
+        </button>
+      </div>
+      <div
+        id={"#{@id}-body"}
+        class="flex-1 overflow-y-auto px-5 py-4 text-zinc-800 dark:text-zinc-200"
+      >
+        <.view :if={@current} view={@current} target={@myself} />
+      </div>
+    </div>
+    """
+  end
+
+  # One view: a result, by kind, or an error.
+  defp view(%{view: %{result: {:ok, %{"kind" => kind} = result}}} = assigns) do
+    assigns = assign(assigns, result: result, request: assigns.view.request)
+
+    case kind do
+      "shortlist" -> ~H"<.shortlist result={@result} request={@request} target={@target} />"
+      "entry" -> ~H"<.entry result={@result} request={@request} target={@target} />"
+      "kanji" -> ~H"<.kanji result={@result} target={@target} />"
+      "used_in_kanji" -> ~H"<.used_in result={@result} target={@target} />"
+    end
+  end
+
+  defp view(%{view: %{result: {:error, reason}, request: request}} = assigns) do
+    assigns = assign(assigns, message: error_message(reason, request), q: query(request))
+
+    ~H"""
+    <p class="text-sm text-zinc-600 dark:text-zinc-400">{@message}</p>
+    <.jpdb_link :if={@q} q={@q} class="mt-4" />
+    """
+  end
+
+  defp shortlist(assigns) do
+    groups = assigns.result["groups"]
+    assigns = assign(assigns, groups: Enum.take(groups, @max_rows), total: length(groups))
+
+    ~H"""
+    <p class="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
+      <%= if @result["matched_by"] == "meaning" do %>
+        English matches for “{query(@request)}”
+      <% else %>
+        {@total} words for {query(@request)}
+      <% end %>
+      <span :if={@total > length(@groups)}>(first {length(@groups)})</span>
+    </p>
+    <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
+      <li :for={group <- @groups} class="py-2">
+        <.word_button id={group["id"]} target={@target} class="w-full text-left">
+          <div class="flex items-baseline gap-2">
+            <span class="font-serif text-xl">{group["id"]["spelling"]}</span>
+            <span
+              :if={group["id"]["reading"] != group["id"]["spelling"]}
+              class="text-sm text-zinc-500 dark:text-zinc-400"
+            >
+              {group["id"]["reading"]}
+            </span>
+            <.rank rank={group["rank"]} class="ml-auto" />
+          </div>
+          <div class="text-sm">{group["gloss"]}</div>
+          <.inflection inflection={group["inflection"]} />
+        </.word_button>
+        <div :if={group["alternates"] != []} class="mt-1 flex flex-wrap gap-x-3 text-xs">
+          <span class="text-zinc-400">also</span>
+          <.word_button
+            :for={alt <- group["alternates"]}
+            id={alt["id"]}
+            target={@target}
+            class="font-serif text-sm text-blue-700 dark:text-blue-400 hover:underline"
+          >
+            {alt["id"]["spelling"]}
+          </.word_button>
+        </div>
+      </li>
+    </ul>
+    """
+  end
+
+  defp entry(assigns) do
+    spelling = assigns.result["id"]["spelling"]
+
+    assigns =
+      assign(assigns,
+        spelling: spelling,
+        reading: assigns.result["id"]["reading"],
+        kanji: kanji_in(spelling),
+        shares: assigns.result["spelling_shares"] || []
+      )
+
+    ~H"""
+    <div class="flex items-start gap-3">
+      <div>
+        <div class="font-serif text-4xl leading-relaxed">
+          <.ruby ruby={@result["ruby"]} text={@spelling} />
+        </div>
+        <div
+          :if={@result["ruby"] == nil and @reading != @spelling}
+          class="text-zinc-500 dark:text-zinc-400"
+        >
+          {@reading}
+        </div>
+      </div>
+      <.rank rank={@result["rank"]} class="ml-auto mt-3" />
+    </div>
+    <.inflection inflection={@result["inflection"]} query={query(@request)} />
+
+    <ol class="mt-4 space-y-2">
+      <li :for={sense <- @result["senses"]} class="flex gap-2">
+        <span class="text-zinc-400">{sense["no"]}.</span>
+        <div>
+          <span>{Enum.join(sense["glosses"], "; ")}</span>
+          <span
+            :for={tag <- sense["tags"]}
+            class="ml-1 rounded bg-zinc-100 dark:bg-zinc-800 px-1 text-xs text-zinc-500 dark:text-zinc-400"
+          >
+            {tag}
+          </span>
+        </div>
+      </li>
+    </ol>
+
+    <.section :if={@kanji != []} title="Kanji">
+      <div class="flex flex-wrap gap-2">
+        <.kanji_button :for={char <- @kanji} char={char} target={@target} />
+      </div>
+    </.section>
+
+    <.section :if={length(@shares) > 1} title="Spellings">
+      <div class="flex flex-wrap gap-x-4 gap-y-1">
+        <span :for={share <- @shares}>
+          <%= if share["id"] && share["id"]["spelling"] != @spelling do %>
+            <.word_button
+              id={share["id"]}
+              target={@target}
+              class="font-serif text-blue-700 dark:text-blue-400 hover:underline"
+            >
+              {share["spelling"]}
+            </.word_button>
+          <% else %>
+            <span class="font-serif">{share["spelling"]}</span>
+          <% end %>
+          <span class="text-xs text-zinc-500 dark:text-zinc-400">{round(share["percent"])}%</span>
+        </span>
+      </div>
+    </.section>
+
+    <%= if @result["vocabulary"] do %>
+      <.section title={"Words containing #{@spelling}"}>
+        <p :if={@result["vocabulary"] == []} class="text-sm text-zinc-500">None.</p>
+        <.word_list words={@result["vocabulary"]} target={@target} />
+      </.section>
+    <% else %>
+      <button
+        type="button"
+        phx-click="entry_words"
+        phx-target={@target}
+        phx-value-seq={@result["id"]["seq"]}
+        phx-value-spelling={@spelling}
+        phx-value-reading={@reading}
+        class="mt-5 text-sm text-blue-700 dark:text-blue-400 hover:underline"
+      >
+        Words containing {@spelling} →
+      </button>
+    <% end %>
+
+    <.jpdb_link q={@spelling} class="mt-6" />
+    """
+  end
+
+  defp kanji(assigns) do
+    char = assigns.result["character"]
+    mix = assigns.result["reading_mix"] || %{"major" => [], "rare" => []}
+    assigns = assign(assigns, char: char, mix: mix, filter: assigns.result["kanji_reading"])
+
+    ~H"""
+    <div class="flex items-center gap-4">
+      <div class="font-serif text-6xl">{@char}</div>
+      <div>
+        <div :if={@result["keyword"]} class="text-xl font-semibold">{@result["keyword"]}</div>
+        <div class="text-sm text-zinc-600 dark:text-zinc-400">
+          {Enum.join(@result["meanings"], "; ")}
+        </div>
+      </div>
+    </div>
+
+    <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      <dt :if={@result["onyomi"] != []} class="text-zinc-500 dark:text-zinc-400">On</dt>
+      <dd :if={@result["onyomi"] != []} class="font-serif">{Enum.join(@result["onyomi"], "、")}</dd>
+      <dt :if={@result["kunyomi"] != []} class="text-zinc-500 dark:text-zinc-400">Kun</dt>
+      <dd :if={@result["kunyomi"] != []} class="font-serif">
+        {Enum.join(@result["kunyomi"], "、")}
+      </dd>
+    </dl>
+    <p class="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{kanji_stats(@result)}</p>
+
+    <.section :if={@mix["major"] != [] or @mix["rare"] != []} title="Readings">
+      <div class="flex flex-wrap gap-2">
+        <.reading_button
+          :for={reading <- @mix["major"]}
+          char={@char}
+          kana={reading["kana"]}
+          active={reading["kana"] == @filter}
+          target={@target}
+        >
+          <span class="font-serif">{reading["kana"]}</span>
+          <span class="text-xs opacity-70">{round(reading["share"] * 100)}%</span>
+          <span :if={reading["example"]} class="font-serif text-xs opacity-70">
+            {reading["example"]["spelling"]}
+          </span>
+        </.reading_button>
+        <.reading_button
+          :for={kana <- @mix["rare"]}
+          char={@char}
+          kana={kana}
+          active={kana == @filter}
+          target={@target}
+          class="opacity-70"
+        >
+          <span class="font-serif">{kana}</span>
+        </.reading_button>
+      </div>
+    </.section>
+
+    <.section :if={@result["components"] != []} title="Parts">
+      <div class="flex flex-wrap gap-2">
+        <.kanji_button
+          :for={part <- @result["components"]}
+          char={part["element"]}
+          meaning={part["meaning"]}
+          target={@target}
+        />
+      </div>
+    </.section>
+
+    <button
+      type="button"
+      phx-click="used_in"
+      phx-target={@target}
+      phx-value-char={@char}
+      class="mt-4 text-sm text-blue-700 dark:text-blue-400 hover:underline"
+    >
+      Kanji containing {@char} →
+    </button>
+
+    <.section title={words_title(@char, @filter, @result)}>
+      <button
+        :if={@filter}
+        type="button"
+        phx-click="kanji"
+        phx-target={@target}
+        phx-value-char={@char}
+        class="mb-2 text-xs text-blue-700 dark:text-blue-400 hover:underline"
+      >
+        Show all readings
+      </button>
+      <p :if={@result["vocabulary"] == []} class="text-sm text-zinc-500">None.</p>
+      <.word_list words={@result["vocabulary"]} target={@target} />
+      <p
+        :if={!@filter and @result["vocabulary_total"] > length(@result["vocabulary"])}
+        class="mt-2 text-xs text-zinc-500 dark:text-zinc-400"
+      >
+        Top {length(@result["vocabulary"])} of {@result["vocabulary_total"]}. Pick a reading above to see every word with it.
+      </p>
+    </.section>
+
+    <.jpdb_link q={@char} class="mt-6" />
+    """
+  end
+
+  defp used_in(assigns) do
+    hosts = assigns.result["hosts"]
+    assigns = assign(assigns, hosts: hosts)
+
+    ~H"""
+    <p class="mb-3 text-sm text-zinc-500 dark:text-zinc-400">
+      {length(@hosts)} kanji containing <span class="font-serif">{@result["character"]}</span>
+    </p>
+    <p :if={@hosts == []} class="text-sm text-zinc-500">None.</p>
+    <div class="grid grid-cols-2 gap-2">
+      <button
+        :for={host <- @hosts}
+        type="button"
+        phx-click="kanji"
+        phx-target={@target}
+        phx-value-char={host["character"]}
+        class="flex items-center gap-3 rounded-lg px-2 py-1 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
+      >
+        <span class="font-serif text-2xl">{host["character"]}</span>
+        <span class="min-w-0 text-sm">
+          <span class="block truncate">{host["meaning"]}</span>
+          <span :if={!host["direct"]} class="text-xs text-zinc-400">nested</span>
+        </span>
+      </button>
+    </div>
+    """
+  end
+
+  # Building blocks
+
+  defp section(assigns) do
+    ~H"""
+    <section class="mt-5">
+      <h4 class="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+        {@title}
+      </h4>
+      {render_slot(@inner_block)}
+    </section>
+    """
+  end
+
+  defp word_list(assigns) do
+    assigns = assign_new(assigns, :words, fn -> [] end)
+
+    ~H"""
+    <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
+      <li :for={word <- @words}>
+        <.word_button
+          id={word["id"]}
+          target={@target}
+          class="flex w-full items-baseline gap-2 py-1.5 text-left"
+        >
+          <span class="font-serif text-lg">{word["id"]["spelling"]}</span>
+          <span
+            :if={word["id"]["reading"] != word["id"]["spelling"]}
+            class="text-xs text-zinc-500 dark:text-zinc-400"
+          >
+            {word["id"]["reading"]}
+          </span>
+          <span class="ml-auto truncate pl-2 text-sm text-zinc-600 dark:text-zinc-400">
+            {word["gloss"]}
+          </span>
+        </.word_button>
+      </li>
+    </ul>
+    """
+  end
+
+  defp word_button(assigns) do
+    assigns = assign_new(assigns, :class, fn -> nil end)
+
+    ~H"""
+    <button
+      type="button"
+      phx-click="entry"
+      phx-target={@target}
+      phx-value-seq={@id["seq"]}
+      phx-value-spelling={@id["spelling"]}
+      phx-value-reading={@id["reading"]}
+      class={["rounded hover:bg-zinc-100 dark:hover:bg-zinc-800", @class]}
+    >
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
+  defp kanji_button(assigns) do
+    assigns = assign_new(assigns, :meaning, fn -> nil end)
+
+    ~H"""
+    <button
+      type="button"
+      phx-click="kanji"
+      phx-target={@target}
+      phx-value-char={@char}
+      class="flex items-center gap-2 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+    >
+      <span class="font-serif text-2xl">{@char}</span>
+      <span :if={@meaning} class="text-sm text-zinc-600 dark:text-zinc-400">{@meaning}</span>
+    </button>
+    """
+  end
+
+  defp reading_button(assigns) do
+    assigns = assign_new(assigns, :class, fn -> nil end)
+
+    ~H"""
+    <button
+      type="button"
+      phx-click="kanji"
+      phx-target={@target}
+      phx-value-char={@char}
+      phx-value-kana={@kana}
+      class={[
+        "flex items-baseline gap-1.5 rounded-lg border px-2.5 py-1",
+        if(@active,
+          do: "border-blue-500 bg-blue-50 dark:bg-blue-950",
+          else: "border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        ),
+        @class
+      ]}
+    >
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
+  # Built as one string: any whitespace between the pieces (which the HEEx
+  # formatter would add) shows as gaps inside the word.
+  defp ruby(assigns) do
+    esc = &Phoenix.HTML.html_escape/1
+
+    html =
+      Enum.map(ruby_segments(assigns.ruby, assigns.text), fn
+        {base, nil} ->
+          safe(esc.(base))
+
+        {base, rt} ->
+          ["<ruby>", safe(esc.(base)), ~s(<rt class="text-sm">), safe(esc.(rt)), "</rt></ruby>"]
+      end)
+
+    assigns = assign(assigns, :html, {:safe, html})
+
+    ~H"{@html}"
+  end
+
+  defp safe({:safe, iodata}), do: iodata
+
+  defp rank(assigns) do
+    assigns = assign_new(assigns, :class, fn -> nil end)
+
+    ~H"""
+    <span
+      :if={@rank}
+      title="JPDB frequency rank (lower is more common)"
+      class={["shrink-0 text-xs text-zinc-500 dark:text-zinc-400", @class]}
+    >
+      #{format_number(@rank)}
+    </span>
+    """
+  end
+
+  defp inflection(assigns) do
+    assigns = assign_new(assigns, :query, fn -> nil end)
+
+    ~H"""
+    <p :if={@inflection} class="text-xs text-amber-700 dark:text-amber-400">
+      <span :if={@query} class="font-serif">{@query} ← </span>{Enum.join(@inflection["labels"], " + ")}
+    </p>
+    """
+  end
+
+  defp jpdb_link(assigns) do
+    assigns = assign_new(assigns, :class, fn -> nil end)
+
+    ~H"""
+    <a
+      href={"https://jpdb.io/search?q=" <> URI.encode_www_form(@q)}
+      target="_blank"
+      rel="noopener noreferrer"
+      class={["block text-xs text-zinc-500 dark:text-zinc-400 hover:underline", @class]}
+    >
+      Open on jpdb.io ↗
+    </a>
+    """
+  end
+
+  # Helpers
+
+  @doc false
+  # "小[しょう] 学[がっ] 校[こう]" -> [{"小", "しょう"}, {"学", "がっ"}, {"校", "こう"}];
+  # kana runs have no reading. No ruby: the plain text.
+  def ruby_segments(nil, text), do: [{text, nil}]
+
+  def ruby_segments(ruby, _text) do
+    ruby
+    |> String.split(" ", trim: true)
+    |> Enum.map(fn token ->
+      case Regex.run(~r/^(.+)\[(.+)\]$/u, token) do
+        [_, base, rt] -> {base, rt}
+        nil -> {token, nil}
+      end
+    end)
+  end
+
+  @doc false
+  # The distinct kanji in a spelling, in order.
+  def kanji_in(spelling) do
+    spelling
+    |> String.graphemes()
+    |> Enum.filter(&Regex.match?(~r/^\p{Han}$/u, &1))
+    |> Enum.uniq()
+  end
+
+  defp kanji_stats(result) do
+    [
+      result["strokes"] && "#{result["strokes"]} strokes",
+      result["grade"] && "grade #{result["grade"]}",
+      result["jlpt"] && "old JLPT N#{result["jlpt"]}",
+      case result["estimated_frequency"] do
+        %{"band" => band} -> band
+        _ -> nil
+      end
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  defp words_title(char, nil, _result), do: "Words with #{char}"
+
+  defp words_title(char, kana, result),
+    do: "Words where #{char} reads #{kana} (#{length(result["vocabulary"])})"
+
+  defp format_number(n) do
+    n
+    |> Integer.to_string()
+    |> String.reverse()
+    |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+    |> String.reverse()
+  end
+
+  defp query({:lookup, q}), do: q |> Lexicon.clean_query() |> then(&elem(&1, 1)) |> query_text(q)
+  defp query({:kanji, char, _}), do: char
+  defp query({:used_in, char}), do: char
+  defp query({:entry, id, _}), do: id["spelling"]
+
+  defp query_text(cleaned, _q) when is_binary(cleaned), do: cleaned
+  defp query_text(_error, q), do: q
+
+  defp error_message(:not_found, request), do: "No dictionary entry for “#{query(request)}”."
+  defp error_message({:bad_request, message}, _request), do: message
+  defp error_message(:not_configured, _request), do: "The dictionary isn't set up (JPDBALT_URL)."
+
+  defp error_message(:unavailable, _request),
+    do: "The dictionary isn't responding. Is jpdbalt-server running?"
+end

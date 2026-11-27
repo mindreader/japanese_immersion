@@ -21,7 +21,8 @@ defmodule JapaneseWeb.PageLive.Show do
        explain_markdown: nil,
        followups: [],
        followup_task: nil,
-       translation_status: nil
+       translation_status: nil,
+       lexicon?: Japanese.Lexicon.configured?()
      )}
   end
 

@@ -12,6 +12,10 @@
 
 <JapaneseWeb.RecentWords.dialog />
 
+<%!-- The in-app dictionary, when jpdbalt is configured. Without it the
+     lookup button opens jpdb.io (see lookupWord in app.js). --%>
+<.live_component :if={@lexicon?} module={JapaneseWeb.LexiconPanel} id="lexicon-panel" />
+
 <%!-- Keyboard shortcuts (E: toggle English, D: JPDB lookup of the
      highlighted Japanese, J/K: scroll down/up). See Hooks.StoryShortcuts
      in app.js. --%>
@@ -69,7 +73,9 @@
     <% end %>
   </div>
   <!-- Action buttons container - vertical on mobile, horizontal on desktop -->
-  <div class="fixed bottom-6 right-6 z-50 flex flex-col gap-4 md:flex-row-reverse">
+  <%!-- clear-of-lexicon (app.css): moved clear of the dictionary panel
+       while it is open. --%>
+  <div class="fixed bottom-6 right-6 z-50 flex flex-col gap-4 md:flex-row-reverse clear-of-lexicon">
     <!-- Toggle English - bottom on mobile, rightmost on desktop (most common) -->
     <button
       onclick="toggleVisibilityByClass('tr-eng')"

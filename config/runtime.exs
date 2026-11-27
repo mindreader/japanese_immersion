@@ -33,6 +33,13 @@ config :japanese, Japanese.Games.Vision,
 # otherwise ssh's defaults. See Japanese.Games.Deck.
 config :japanese, Japanese.Games.Deck, ssh_key: System.get_env("DECK_SSH_KEY")
 
+# The in-app dictionary: a jpdbalt-server (e.g. http://127.0.0.1:7457).
+# Unset, the story page's lookup button opens jpdb.io instead. See
+# Japanese.Lexicon.
+if config_env() != :test do
+  config :japanese, Japanese.Lexicon, url: System.get_env("JPDBALT_URL")
+end
+
 if config_env() != :test do
   # The translation model chain: comma-separated "provider/model" entries,
   # tried in order until one answers, e.g.

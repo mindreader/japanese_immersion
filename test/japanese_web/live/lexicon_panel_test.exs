@@ -1,0 +1,177 @@
+defmodule JapaneseWeb.LexiconPanelTest do
+  use JapaneseWeb.ConnCase, async: false
+  use Mimic
+  import Phoenix.LiveViewTest
+
+  alias Japanese.Corpus.{Page, Story}
+  alias Japanese.Lexicon
+  alias JapaneseWeb.LexiconPanel
+
+  setup :set_mimic_global
+  setup :verify_on_exit!
+
+  # Real jpdbalt responses (test/support/fixtures/lexicon).
+  defp fixture(name) do
+    "test/support/fixtures/lexicon/#{name}.json" |> File.read!() |> Jason.decode!()
+  end
+
+  defp open_page(conn, configured? \\ true) do
+    story = %Story{name: "test_story"}
+    page = %Page{number: 1, story: story.name}
+    Mimic.stub(Story, :get_by_name, fn "test_story" -> {:ok, story} end)
+    Mimic.stub(Story, :get_page, fn ^story, 1 -> {:ok, page} end)
+    Mimic.stub(Page, :get_translation, fn ^page -> {:ok, %{translation: []}} end)
+    Mimic.stub(Lexicon, :configured?, fn -> configured? end)
+
+    {:ok, view, _html} = live(conn, ~p"/stories/test_story/1")
+    view
+  end
+
+  defp lookup(view, q) do
+    view |> element("#lexicon-panel") |> render_hook("lookup", %{"q" => q})
+  end
+
+  defp body(view), do: view |> element("#lexicon-panel-body") |> render()
+
+  test "no panel without jpdbalt, so the lookup button opens jpdb.io", %{conn: conn} do
+    view = open_page(conn, false)
+    refute has_element?(view, "#lexicon-panel")
+  end
+
+  test "starts closed", %{conn: conn} do
+    view = open_page(conn)
+    assert has_element?(view, "#lexicon-panel[phx-hook=LexiconPanel].hidden")
+    refute has_element?(view, "#lexicon-panel[data-lexicon-open]")
+  end
+
+  test "a lookup opens a word with ruby, senses and its kanji", %{conn: conn} do
+    view = open_page(conn)
+    Mimic.expect(Lexicon, :lookup, fn "来訪者", [] -> {:ok, fixture("entry")} end)
+
+    lookup(view, "来訪者")
+
+    assert has_element?(view, "#lexicon-panel[data-lexicon-open][data-depth=\"1\"]")
+    html = body(view)
+    assert html =~ ~s(<ruby>来<rt class="text-sm">らい</rt></ruby><ruby>訪)
+    assert html =~ "visitor; caller"
+    assert html =~ "#17,226"
+
+    for char <- ~w(来 訪 者) do
+      assert has_element?(
+               view,
+               ~s(#lexicon-panel button[phx-click=kanji][phx-value-char="#{char}"])
+             )
+    end
+  end
+
+  test "a shortlist links each word and its alternate spellings, and shows inflection",
+       %{conn: conn} do
+    view = open_page(conn)
+    Mimic.expect(Lexicon, :lookup, fn "食べられなかった", [] -> {:ok, fixture("entry_inflected")} end)
+
+    lookup(view, "食べられなかった")
+
+    html = body(view)
+    assert html =~ "passive/potential + negative + past"
+
+    assert has_element?(
+             view,
+             ~s(#lexicon-panel button[phx-value-spelling="食べる"][phx-value-seq="1358280"])
+           )
+  end
+
+  test "word -> kanji -> part -> kanji containing it -> reading filter, then back",
+       %{conn: conn} do
+    view = open_page(conn)
+
+    Mimic.stub(Lexicon, :lookup, fn
+      "来訪者", [] -> {:ok, fixture("entry")}
+      "鳴", [mode: :kanji] -> {:ok, fixture("kanji")}
+      "鳥", [mode: :used_in_kanji] -> {:ok, fixture("used")}
+      "鳴", [mode: :kanji, kanji_reading: "めい"] -> {:ok, fixture("kanji_filtered")}
+    end)
+
+    lookup(view, "来訪者")
+
+    # (The entry's own kanji are 来訪者; the chain below uses 鳴's card.)
+    view
+    |> element(~s(#lexicon-panel button[phx-value-char="訪"]))
+    |> render_click(%{"char" => "鳴"})
+
+    assert body(view) =~ "chirp"
+    assert has_element?(view, ~s(#lexicon-panel button[phx-value-char="鳥"]), "bird")
+
+    view
+    |> element("#lexicon-panel button", "Kanji containing 鳴")
+    |> render_click(%{"char" => "鳥"})
+
+    assert body(view) =~ "kanji containing"
+    assert body(view) =~ "島"
+
+    view
+    |> element(~s(#lexicon-panel .grid button[phx-value-char="鳴"]))
+    |> render_click()
+
+    view
+    |> element(~s(#lexicon-panel button[phx-value-kana="めい"]))
+    |> render_click()
+
+    assert body(view) =~ "Words where 鳴 reads めい"
+    assert body(view) =~ "Show all readings"
+    assert has_element?(view, "#lexicon-panel[data-depth=\"5\"]")
+
+    view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+    assert has_element?(view, "#lexicon-panel[data-depth=\"4\"]")
+    assert body(view) =~ "Words with 鳴"
+    refute body(view) =~ "Show all readings"
+
+    view |> element(~s(#lexicon-panel button[aria-label=Close])) |> render_click()
+    refute has_element?(view, "#lexicon-panel[data-lexicon-open]")
+  end
+
+  test "Back does nothing on the first view", %{conn: conn} do
+    view = open_page(conn)
+    Mimic.stub(Lexicon, :lookup, fn _, _ -> {:ok, fixture("entry")} end)
+    lookup(view, "来訪者")
+
+    assert has_element?(view, "#lexicon-panel button[aria-label=Back][disabled]")
+    view |> element("#lexicon-panel") |> render_hook("back", %{})
+    assert has_element?(view, "#lexicon-panel[data-lexicon-open][data-depth=\"1\"]")
+  end
+
+  test "the search box looks things up; a blank search does nothing", %{conn: conn} do
+    view = open_page(conn)
+    Mimic.expect(Lexicon, :lookup, fn "rain", [] -> {:ok, fixture("shortlist")} end)
+
+    view |> element("#lexicon-panel form") |> render_submit(%{"q" => "  "})
+    refute has_element?(view, "#lexicon-panel[data-lexicon-open]")
+
+    view |> element("#lexicon-panel form") |> render_submit(%{"q" => "rain"})
+    assert body(view) =~ "着く"
+  end
+
+  test "misses and outages say so and offer jpdb.io", %{conn: conn} do
+    view = open_page(conn)
+
+    Mimic.stub(Lexicon, :lookup, fn
+      "ぬぬ", [] -> {:error, :not_found}
+      "猫", [] -> {:error, :unavailable}
+    end)
+
+    lookup(view, "ぬぬ")
+    assert body(view) =~ "No dictionary entry for “ぬぬ”"
+    assert body(view) =~ "https://jpdb.io/search?q=%E3%81%AC%E3%81%AC"
+
+    lookup(view, "猫")
+    assert body(view) =~ "Is jpdbalt-server running?"
+  end
+
+  test "ruby_segments/2 and kanji_in/1" do
+    assert LexiconPanel.ruby_segments("小[しょう] 学[がっ] 校[こう]", "小学校") ==
+             [{"小", "しょう"}, {"学", "がっ"}, {"校", "こう"}]
+
+    assert LexiconPanel.ruby_segments("止[と] まる", "止まる") == [{"止", "と"}, {"まる", nil}]
+    assert LexiconPanel.ruby_segments(nil, "いらっしゃいませ") == [{"いらっしゃいませ", nil}]
+    assert LexiconPanel.kanji_in("お茶を飲み茶") == ["茶", "飲"]
+  end
+end

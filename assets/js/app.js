@@ -53,13 +53,23 @@ const RecentWords = {
   }
 };
 
-const openJpdb = (text) => {
+// Looks a word up: in the in-app dictionary panel when the page has one
+// (JapaneseWeb.LexiconPanel, present when jpdbalt is configured), otherwise
+// on jpdb.io in a new tab. Either way it goes into Recent.
+const lookupWord = (text) => {
+  text = (text || "").trim();
+  if (!text) return;
   RecentWords.record(text);
-  window.open(
-    `https://jpdb.io/search?q=${encodeURIComponent(text)}`,
-    '_blank',
-    'noopener,noreferrer'
-  );
+
+  if (document.getElementById("lexicon-panel")) {
+    window.dispatchEvent(new CustomEvent("lexicon:lookup", { detail: { q: text } }));
+  } else {
+    window.open(
+      `https://jpdb.io/search?q=${encodeURIComponent(text)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  }
 };
 
 Hooks.RecentWords = {
@@ -118,7 +128,9 @@ Hooks.RecentWords = {
       if (role === "close" || role === "backdrop") {
         this.close();
       } else if (e.target.closest('[data-role="jpdb"]') && this.selected) {
-        openJpdb(this.selected);
+        lookupWord(this.selected);
+        // The dictionary panel opens underneath: get out of its way.
+        if (document.getElementById("lexicon-panel")) this.close();
       }
     };
 
@@ -195,7 +207,7 @@ Hooks.StoryShortcuts = {
         run: () => {
           const text = japaneseSelection(root());
           if (!text) return false;
-          openJpdb(text);
+          lookupWord(text);
         }
       },
       // Scroll the text down / up
@@ -259,7 +271,7 @@ Hooks.TextSelection = {
       if (!text) return;
 
       if (jpdb) {
-        openJpdb(text);
+        lookupWord(text);
       } else {
         this.pushEvent("start_explain", { text });
       }
@@ -314,6 +326,67 @@ Hooks.FollowupFocus = {
     } else {
       heading.addEventListener("focus", focus, { once: true });
     }
+  }
+};
+
+// The dictionary panel (JapaneseWeb.LexiconPanel). Forwards lookups from
+// the page (lookupWord) to the component, and while it is open handles Esc
+// (close) and Backspace (back) unless something else has the keyboard. Each
+// view starts at the top; Back returns to where that view was scrolled.
+Hooks.LexiconPanel = {
+  mounted() {
+    this.body = () => this.el.querySelector(`#${this.el.id}-body`);
+    this.scrolls = {};
+    this.view = this.el.dataset.view;
+    this.depth = Number(this.el.dataset.depth);
+
+    this.onLookup = (e) => this.pushEventTo(this.el, "lookup", { q: e.detail.q });
+    window.addEventListener("lexicon:lookup", this.onLookup);
+
+    this.onKeydown = (e) => {
+      if (!this.el.hasAttribute("data-lexicon-open")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (document.getElementById("explanation-modal") ||
+          document.querySelector("#recent-words-modal:not(.hidden)")) return;
+
+      const typing = e.target instanceof Element &&
+        e.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (typing) e.target.blur();
+        this.pushEventTo(this.el, "close", {});
+      } else if (e.key === "Backspace" && !typing) {
+        e.preventDefault();
+        this.pushEventTo(this.el, "back", {});
+      }
+    };
+    window.addEventListener("keydown", this.onKeydown);
+
+    this.onScroll = () => {
+      if (this.depth > 0) this.scrolls[this.depth] = this.body().scrollTop;
+    };
+    this.body().addEventListener("scroll", this.onScroll, { passive: true });
+  },
+
+  updated() {
+    const view = this.el.dataset.view;
+    const depth = Number(this.el.dataset.depth);
+    if (view === this.view) return;
+
+    // Back: restore. Anything new: top (and forget deeper views' places).
+    const back = depth < this.depth;
+    this.view = view;
+    this.depth = depth;
+    if (!back) {
+      for (const d of Object.keys(this.scrolls)) if (Number(d) >= depth) delete this.scrolls[d];
+    }
+    this.body().scrollTop = back ? (this.scrolls[depth] || 0) : 0;
+  },
+
+  destroyed() {
+    window.removeEventListener("lexicon:lookup", this.onLookup);
+    window.removeEventListener("keydown", this.onKeydown);
   }
 };
 
