@@ -3,9 +3,10 @@ defmodule Japanese.Lexicon do
   Client for jpdbalt, a local dictionary server (`jpdbalt-server`): JMdict
   words, KANJIDIC/KanjiVG kanji cards, and JPDB frequency ranks.
 
-  Configured by `JPDBALT_URL` (e.g. `http://127.0.0.1:7457`). Unset, the
-  in-app dictionary is off and the story page's lookup button opens jpdb.io
-  as before.
+  Configured by `JPDBALT_URL` (e.g. `http://127.0.0.1:7457`); unset, the
+  runtime default is `https://jpdbalt.internal.mcwebsite.net`. Set but empty,
+  the in-app dictionary is off and the story page's lookup button opens
+  jpdb.io as before.
 
   Results are jpdbalt's JSON, decoded as string-keyed maps and passed through
   unchanged; `JapaneseWeb.LexiconPanel` renders them. See jpdbalt's
@@ -14,8 +15,8 @@ defmodule Japanese.Lexicon do
   takes back verbatim.
 
   jpdbalt answers one request per connection and closes it, so requests send
-  `Connection: close` too (see `Japanese.HTTP`), and are never retried: it
-  runs on the same machine, so a failure means it is down, not a blip.
+  `Connection: close` too (see `Japanese.HTTP`), and are never retried: a
+  failure means it is down, not a blip.
   """
 
   require Logger
@@ -33,7 +34,7 @@ defmodule Japanese.Lexicon do
   @trim_class "[\\s「」『』（）()［］\\[\\]【】〈〉《》〔〕｛｝{}\"'“”‘’、。，．,.！？!?…‥・：:；;〜~]"
   @trim_re Regex.compile!("^#{@trim_class}+|#{@trim_class}+$", "u")
 
-  @doc "Whether `JPDBALT_URL` is set."
+  @doc "Whether a jpdbalt URL is configured (not opted out)."
   @spec configured?() :: boolean()
   def configured?, do: url() not in [nil, ""]
 
@@ -111,7 +112,8 @@ defmodule Japanese.Lexicon do
            params: params,
            finch: [name: Japanese.Finch],
            headers: Japanese.HTTP.no_keepalive_headers(),
-           # Local: a stopped server refuses the connection at once.
+           # A stopped server refuses the connection at once; a live one
+           # answers in milliseconds.
            receive_timeout: 5_000,
            retry: false
          ) do

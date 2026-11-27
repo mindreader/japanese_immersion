@@ -10,8 +10,8 @@ defmodule JapaneseWeb.LexiconPanel do
   its readings, and so on. The views are kept as a stack, so Back (or
   Backspace) returns to the previous one; closing (×, Esc) drops them all.
 
-  Calls to jpdbalt are synchronous: it is local and answers in about a
-  millisecond, and fails at once when it isn't running.
+  Calls to jpdbalt are synchronous: it answers in milliseconds, and fails
+  at once when it isn't running.
   """
   use JapaneseWeb, :live_component
 
