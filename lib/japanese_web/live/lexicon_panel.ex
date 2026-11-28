@@ -102,7 +102,14 @@ defmodule JapaneseWeb.LexiconPanel do
         @current == nil && "hidden"
       ]}
     >
-      <div class="flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-700 px-3 py-2">
+      <%!-- The toolbar: under the views on a phone, where a thumb reaches it
+           (clear of the home indicator), above them on a desktop. Only its
+           visual order moves, so it is still first for focus. --%>
+      <div class={[
+        "order-last flex items-center gap-2 border-t border-zinc-200 dark:border-zinc-700 px-3 pt-2",
+        "pb-[calc(0.5rem+env(safe-area-inset-bottom))]",
+        "md:order-none md:border-t-0 md:border-b md:pb-2"
+      ]}>
         <button
           type="button"
           phx-click="back"
