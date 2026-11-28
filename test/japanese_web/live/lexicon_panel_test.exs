@@ -64,6 +64,63 @@ defmodule JapaneseWeb.LexiconPanelTest do
     end
   end
 
+  describe "the word's kanji keywords" do
+    defp kanji_button(view, char),
+      do: element(view, ~s(#lexicon-panel button[phx-click=kanji][phx-value-char="#{char}"]))
+
+    test "sit beside each glyph, which still opens its card and comes back", %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "空港", [] -> {:ok, fixture("entry_kuukou_keywords")} end)
+      Mimic.expect(Lexicon, :lookup, fn "空", [mode: :kanji] -> {:ok, fixture("kanji_sora")} end)
+
+      lookup(view, "空港")
+
+      assert render(kanji_button(view, "空")) =~ "— empty"
+      assert render(kanji_button(view, "港")) =~ "— harbor"
+      html = body(view)
+      assert :binary.match(html, "— empty") < :binary.match(html, "— harbor")
+
+      kanji_button(view, "空") |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      assert body(view) =~ "sky"
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert render(kanji_button(view, "港")) =~ "— harbor"
+    end
+
+    test "missing, blank or malformed ones leave the glyph bare", %{conn: conn} do
+      view = open_page(conn)
+
+      entry =
+        Map.put(fixture("entry"), "kanji_keywords", %{"来" => "come", "訪" => " ", "者" => 3})
+
+      Mimic.expect(Lexicon, :lookup, fn "来訪者", [] -> {:ok, entry} end)
+      lookup(view, "来訪者")
+
+      assert render(kanji_button(view, "来")) =~ "— come"
+      refute render(kanji_button(view, "訪")) =~ "—"
+      refute render(kanji_button(view, "者")) =~ "—"
+
+      malformed = Map.put(fixture("entry_kuukou"), "kanji_keywords", ["empty", "harbor"])
+      Mimic.expect(Lexicon, :lookup, fn "空港", [] -> {:ok, malformed} end)
+      lookup(view, "空港")
+      refute body(view) =~ "—"
+    end
+
+    test "an older jpdbalt without them shows bare glyphs", %{conn: conn} do
+      view = open_page(conn)
+      Mimic.expect(Lexicon, :lookup, fn "空港", [] -> {:ok, fixture("entry_kuukou")} end)
+
+      lookup(view, "空港")
+
+      assert has_element?(view, ~s(#lexicon-panel button[phx-value-char="空"]))
+      assert has_element?(view, ~s(#lexicon-panel button[phx-value-char="港"]))
+      refute body(view) =~ "—"
+    end
+  end
+
   test "a shortlist links each word and its alternate spellings, and shows inflection",
        %{conn: conn} do
     view = open_page(conn)

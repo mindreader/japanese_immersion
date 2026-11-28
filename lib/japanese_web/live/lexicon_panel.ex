@@ -219,6 +219,7 @@ defmodule JapaneseWeb.LexiconPanel do
         spelling: spelling,
         reading: assigns.result["id"]["reading"],
         kanji: kanji_in(spelling),
+        keywords: kanji_keywords(assigns.result),
         shares: assigns.result["spelling_shares"] || []
       )
 
@@ -256,7 +257,12 @@ defmodule JapaneseWeb.LexiconPanel do
 
     <.section :if={@kanji != []} title="Kanji">
       <div class="flex flex-wrap gap-2">
-        <.kanji_button :for={char <- @kanji} char={char} target={@target} />
+        <.kanji_button
+          :for={char <- @kanji}
+          char={char}
+          keyword={keyword(@keywords, char)}
+          target={@target}
+        />
       </div>
     </.section>
 
@@ -489,7 +495,10 @@ defmodule JapaneseWeb.LexiconPanel do
   end
 
   defp kanji_button(assigns) do
-    assigns = assign_new(assigns, :meaning, fn -> nil end)
+    assigns =
+      assigns
+      |> assign_new(:meaning, fn -> nil end)
+      |> assign_new(:keyword, fn -> nil end)
 
     ~H"""
     <button
@@ -501,6 +510,7 @@ defmodule JapaneseWeb.LexiconPanel do
     >
       <span class="font-serif text-2xl">{@char}</span>
       <span :if={@meaning} class="text-sm text-zinc-600 dark:text-zinc-400">{@meaning}</span>
+      <span :if={@keyword} class="text-sm text-zinc-600 dark:text-zinc-400">— {@keyword}</span>
     </button>
     """
   end
@@ -614,6 +624,19 @@ defmodule JapaneseWeb.LexiconPanel do
     |> String.graphemes()
     |> Enum.filter(&Regex.match?(~r/^\p{Han}$/u, &1))
     |> Enum.uniq()
+  end
+
+  # An entry's optional `kanji_keywords` (glyph => keyword), from newer
+  # jpdbalt. Older servers omit it; anything malformed just leaves the
+  # glyphs bare.
+  defp kanji_keywords(%{"kanji_keywords" => %{} = keywords}), do: keywords
+  defp kanji_keywords(_result), do: %{}
+
+  defp keyword(keywords, char) do
+    case keywords[char] do
+      keyword when is_binary(keyword) -> if String.trim(keyword) != "", do: keyword
+      _ -> nil
+    end
   end
 
   defp kanji_stats(result) do
