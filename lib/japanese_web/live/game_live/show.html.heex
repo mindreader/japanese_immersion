@@ -53,20 +53,26 @@
       :if={older}
       id="older-shot"
       patch={~p"/game/#{older.id}"}
-      class="rounded border px-3 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+      class="control-link rounded border px-3 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800"
     >
       &larr; Older
     </.link>
-    <span :if={!older} class="rounded border px-3 py-1 text-zinc-300 dark:text-zinc-600">&larr; Older</span>
+    <span
+      :if={!older}
+      class="control-link rounded border px-3 py-1 text-zinc-300 dark:text-zinc-600"
+    >&larr; Older</span>
     <.link
       :if={newer}
       id="newer-shot"
       patch={~p"/game/#{newer.id}"}
-      class="rounded border px-3 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+      class="control-link rounded border px-3 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800"
     >
       Newer &rarr;
     </.link>
-    <span :if={!newer} class="rounded border px-3 py-1 text-zinc-300 dark:text-zinc-600">Newer &rarr;</span>
+    <span
+      :if={!newer}
+      class="control-link rounded border px-3 py-1 text-zinc-300 dark:text-zinc-600"
+    >Newer &rarr;</span>
 
     <details id="shot-list" class="relative ml-auto">
       <summary class="cursor-pointer rounded border px-3 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800">

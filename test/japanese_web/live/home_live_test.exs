@@ -10,6 +10,7 @@ defmodule JapaneseWeb.HomeLiveTest do
     assert has_element?(view, ~s|#mode-stories[href="/stories"]|)
     assert has_element?(view, ~s|#mode-game[href="/game"]|)
     assert has_element?(view, ~s|#mode-drill[href="/drill"]|)
+    assert has_element?(view, "#mode-stories.control-link")
 
     for theme <- ~w(light dark system) do
       assert has_element?(view, "#theme-toggle button.theme-opt-#{theme}")

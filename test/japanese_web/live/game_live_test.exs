@@ -59,6 +59,8 @@ defmodule JapaneseWeb.GameLiveTest do
     assert has_element?(view, "#recent-words-modal[phx-hook=RecentWords][phx-update=ignore]")
     refute has_element?(view, ".game-text #recent-words-modal")
     refute has_element?(view, "#newer-shot")
+    # Button-styled links opt out of text selection (assets/css/app.css).
+    assert has_element?(view, "#older-shot.control-link")
 
     view |> element("#older-shot") |> render_click()
     assert_patch(view, ~p"/game/#{old.id}")

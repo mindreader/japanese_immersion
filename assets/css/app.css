@@ -19,6 +19,31 @@
   }
 }
 
+/* Control labels aren't text: on a phone, a tap that starts a selection (and
+   Yomitan's scan of it) on a button's label gets in the way of pressing it.
+   Prose, ordinary links and text fields stay selectable. `.control-link`
+   marks links styled as buttons. This doesn't stop Yomitan scanning a tapped
+   button: on ordinary pages it has no exclusion marker, and it reads a
+   <button> it lands on directly. */
+@layer base {
+  button,
+  button *,
+  summary,
+  summary *,
+  [role="button"],
+  [role="button"] *,
+  [role="menuitem"],
+  [role="menuitem"] *,
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"],
+  .control-link,
+  .control-link * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
 /* The light / dark / system switch (CoreComponents.theme_toggle/1). The
    choice is a data attribute on <html>, set by the script in root.html.heex,
    so the highlight follows it without the server knowing. */
