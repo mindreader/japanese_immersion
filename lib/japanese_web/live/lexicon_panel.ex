@@ -220,6 +220,7 @@ defmodule JapaneseWeb.LexiconPanel do
         reading: assigns.result["id"]["reading"],
         kanji: kanji_in(spelling),
         keywords: kanji_keywords(assigns.result),
+        parts: composed_of(assigns.result),
         shares: assigns.result["spelling_shares"] || []
       )
 
@@ -254,6 +255,10 @@ defmodule JapaneseWeb.LexiconPanel do
         </div>
       </li>
     </ol>
+
+    <.section :if={@parts != []} title="Composed of">
+      <.word_list words={@parts} target={@target} />
+    </.section>
 
     <.section :if={@kanji != []} title="Kanji">
       <div class="flex flex-wrap gap-2">
@@ -631,6 +636,21 @@ defmodule JapaneseWeb.LexiconPanel do
   # glyphs bare.
   defp kanji_keywords(%{"kanji_keywords" => %{} = keywords}), do: keywords
   defp kanji_keywords(_result), do: %{}
+
+  # An entry's optional `composed_of` (the words it is built from), from newer
+  # jpdbalt; older servers omit it. Items that couldn't be opened are dropped.
+  defp composed_of(%{"composed_of" => parts}) when is_list(parts) do
+    Enum.filter(parts, fn
+      %{"id" => %{"seq" => seq, "spelling" => spelling, "reading" => reading}, "gloss" => gloss} ->
+        is_integer(seq) and is_binary(spelling) and spelling != "" and is_binary(reading) and
+          is_binary(gloss)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp composed_of(_result), do: []
 
   defp keyword(keywords, char) do
     case keywords[char] do

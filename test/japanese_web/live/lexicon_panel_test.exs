@@ -121,6 +121,85 @@ defmodule JapaneseWeb.LexiconPanelTest do
     end
   end
 
+  describe "what a word is composed of" do
+    defp section_html(view, title),
+      do: view |> element("#lexicon-panel-body section", ~r/^\s*#{title}\b/) |> render()
+
+    test "lists its words before its kanji, each opening its entry and coming back",
+         %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "生野菜", [] ->
+        {:ok, fixture("entry_namayasai_composed")}
+      end)
+
+      lookup(view, "生野菜")
+
+      html = body(view)
+      assert :binary.match(html, "Composed of") < :binary.match(html, "— life")
+
+      parts = section_html(view, "Composed of")
+      assert parts =~ "なま"
+      assert parts =~ "raw; uncooked"
+      assert parts =~ "やさい"
+      refute parts =~ "phx-click=\"kanji\""
+      assert :binary.match(parts, "raw; uncooked") < :binary.match(parts, "vegetable")
+
+      kanji = section_html(view, "Kanji")
+      assert kanji =~ "— life"
+      assert kanji =~ "— plains"
+      refute kanji =~ "raw; uncooked"
+      refute kanji =~ "phx-click=\"entry\""
+
+      Mimic.expect(Lexicon, :entry, fn %{"seq" => "1537370", "spelling" => "野菜"}, _ ->
+        {:ok, fixture("entry_yasai")}
+      end)
+
+      view
+      |> element(~s(#lexicon-panel button[phx-click=entry][phx-value-spelling="野菜"]))
+      |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      assert body(view) =~ "marijuana"
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert section_html(view, "Composed of") =~ "raw; uncooked"
+    end
+
+    test "skips malformed parts", %{conn: conn} do
+      view = open_page(conn)
+
+      entry =
+        fixture("entry_namayasai_composed")
+        |> Map.update!("composed_of", fn [good | _] ->
+          [good, %{"id" => nil, "gloss" => "x"}, %{"gloss" => "y"}, "z"]
+        end)
+
+      Mimic.expect(Lexicon, :lookup, fn "生野菜", [] -> {:ok, entry} end)
+      lookup(view, "生野菜")
+
+      parts = section_html(view, "Composed of")
+      assert parts =~ "raw; uncooked"
+      assert length(String.split(parts, "phx-click=\"entry\"")) == 2
+    end
+
+    test "is omitted when absent (older jpdbalt), empty or all malformed", %{conn: conn} do
+      view = open_page(conn)
+
+      for entry <- [
+            fixture("entry_namayasai"),
+            Map.put(fixture("entry_namayasai"), "composed_of", []),
+            Map.put(fixture("entry_namayasai"), "composed_of", %{"生" => "raw"})
+          ] do
+        Mimic.expect(Lexicon, :lookup, fn "生野菜", [] -> {:ok, entry} end)
+        lookup(view, "生野菜")
+        refute body(view) =~ "Composed of"
+        assert section_html(view, "Kanji") =~ "生"
+      end
+    end
+  end
+
   test "a shortlist links each word and its alternate spellings, and shows inflection",
        %{conn: conn} do
     view = open_page(conn)
