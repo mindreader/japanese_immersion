@@ -165,6 +165,17 @@ const japaneseSelection = (root) => {
   return "";
 };
 
+// Looks up `text`, captured from a Japanese selection in `root`, and once it
+// is in the in-app dictionary drops that selection: on a phone it would
+// otherwise keep its handles and menu over the panel. Only a selection still
+// on the same text in `root` is removed (the tap may have moved it). With
+// jpdb.io in a new tab, the selection stays for coming back to.
+const lookupStorySelection = (root, text) => {
+  lookupWord(text);
+  if (!document.getElementById("lexicon-panel")) return;
+  if (japaneseSelection(root) === text.trim()) window.getSelection().removeAllRanges();
+};
+
 // Keyboard shortcuts on the story page view (PageLive.Show), so reading on
 // a desktop doesn't need the mouse for every button. Keys are listed in
 // `shortcuts`. The hook element's data-root is the story container that
@@ -207,7 +218,7 @@ Hooks.StoryShortcuts = {
         run: () => {
           const text = japaneseSelection(root());
           if (!text) return false;
-          lookupWord(text);
+          lookupStorySelection(root(), text);
         }
       },
       // Scroll the text down / up
@@ -271,7 +282,7 @@ Hooks.TextSelection = {
       if (!text) return;
 
       if (jpdb) {
-        lookupWord(text);
+        lookupStorySelection(this.el, text);
       } else {
         this.pushEvent("start_explain", { text });
       }
