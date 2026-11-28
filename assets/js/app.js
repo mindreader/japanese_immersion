@@ -150,30 +150,47 @@ Hooks.RecentWords = {
   }
 };
 
-// Japanese text currently selected inside `root` (within a .tr-ja line), or
-// "" if the selection is empty or elsewhere.
-const japaneseSelection = (root) => {
+// The Japanese selection inside `root` (within one of its .tr-ja lines):
+// its text and a snapshot of its range's endpoints, or null if the
+// selection is empty or elsewhere.
+const japaneseSelectionRange = (root) => {
   const selection = window.getSelection();
   const text = selection ? selection.toString().trim() : "";
-  if (!text || selection.rangeCount === 0) return "";
+  if (!root || !text || selection.rangeCount === 0) return null;
 
-  let node = selection.getRangeAt(0).commonAncestorContainer;
+  const range = selection.getRangeAt(0);
+  let node = range.commonAncestorContainer;
+  if (!root.contains(node)) return null;
   while (node && node !== root) {
-    if (node.classList && node.classList.contains("tr-ja")) return text;
+    if (node.classList && node.classList.contains("tr-ja")) {
+      const { startContainer, startOffset, endContainer, endOffset } = range;
+      return { text, range: { startContainer, startOffset, endContainer, endOffset } };
+    }
     node = node.parentElement;
   }
-  return "";
+  return null;
 };
 
-// Looks up `text`, captured from a Japanese selection in `root`, and once it
-// is in the in-app dictionary drops that selection: on a phone it would
-// otherwise keep its handles and menu over the panel. Only a selection still
-// on the same text in `root` is removed (the tap may have moved it). With
-// jpdb.io in a new tab, the selection stays for coming back to.
-const lookupStorySelection = (root, text) => {
+// Looks up a story selection (from japaneseSelectionRange), and once it is
+// in the in-app dictionary drops that selection: on a phone it would
+// otherwise keep its handles and menu over the panel. Only the very range
+// looked up is removed, if it is still selected (the tap may have moved it).
+// With jpdb.io in a new tab, the selection stays for coming back to.
+const lookupStorySelection = ({ text, range: snapshot }) => {
   lookupWord(text);
   if (!document.getElementById("lexicon-panel")) return;
-  if (japaneseSelection(root) === text.trim()) window.getSelection().removeAllRanges();
+
+  const selection = window.getSelection();
+  for (let i = 0; i < selection.rangeCount; i++) {
+    const range = selection.getRangeAt(i);
+    if (range.startContainer === snapshot.startContainer &&
+        range.startOffset === snapshot.startOffset &&
+        range.endContainer === snapshot.endContainer &&
+        range.endOffset === snapshot.endOffset) {
+      selection.removeRange(range);
+      return;
+    }
+  }
 };
 
 // Keyboard shortcuts on the story page view (PageLive.Show), so reading on
@@ -216,9 +233,9 @@ Hooks.StoryShortcuts = {
       // Look up the highlighted Japanese on JPDB ("dictionary")
       d: {
         run: () => {
-          const text = japaneseSelection(root());
-          if (!text) return false;
-          lookupStorySelection(root(), text);
+          const selected = japaneseSelectionRange(root());
+          if (!selected) return false;
+          lookupStorySelection(selected);
         }
       },
       // Scroll the text down / up
@@ -254,16 +271,20 @@ Hooks.StoryShortcuts = {
 Hooks.TextSelection = {
   mounted() {
     this.selectedText = "";
+    // The selection behind selectedText, for removing it once looked up.
+    this.selected = null;
 
     this.handleSelection = () => {
-      const selectedText = japaneseSelection(this.el);
-      if (selectedText) {
-        this.selectedText = selectedText;
-        this.pushEvent("text_selected", { text: selectedText });
+      const selected = japaneseSelectionRange(this.el);
+      if (selected) {
+        this.selected = selected;
+        this.selectedText = selected.text;
+        this.pushEvent("text_selected", { text: selected.text });
         return;
       }
 
       // If no Japanese text selected, clear selection
+      this.selected = null;
       this.selectedText = "";
       this.pushEvent("clear_selection", {});
     };
@@ -282,7 +303,7 @@ Hooks.TextSelection = {
       if (!text) return;
 
       if (jpdb) {
-        lookupStorySelection(this.el, text);
+        lookupStorySelection(this.selected);
       } else {
         this.pushEvent("start_explain", { text });
       }
@@ -300,6 +321,7 @@ Hooks.TextSelection = {
                           e.target.closest('button[type="button"]');
 
       if (!this.el.contains(e.target) && !clickedModal) {
+        this.selected = null;
         this.selectedText = "";
         this.pushEvent("clear_selection", {});
       }
