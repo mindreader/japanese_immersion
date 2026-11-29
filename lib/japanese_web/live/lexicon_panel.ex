@@ -303,7 +303,7 @@ defmodule JapaneseWeb.LexiconPanel do
     <%= if @result["vocabulary"] do %>
       <.section title={"Words containing #{@spelling}"}>
         <p :if={@result["vocabulary"] == []} class="text-sm text-zinc-500">None.</p>
-        <.word_list words={@result["vocabulary"]} target={@target} />
+        <.word_list words={@result["vocabulary"]} highlight={@spelling} target={@target} />
       </.section>
     <% else %>
       <button
@@ -326,7 +326,14 @@ defmodule JapaneseWeb.LexiconPanel do
   defp kanji(assigns) do
     char = assigns.result["character"]
     mix = assigns.result["reading_mix"] || %{"major" => [], "rare" => []}
-    assigns = assign(assigns, char: char, mix: mix, filter: assigns.result["kanji_reading"])
+
+    assigns =
+      assign(assigns,
+        char: char,
+        mix: mix,
+        filter: assigns.result["kanji_reading"],
+        hosts: used_in_kanji(assigns.result)
+      )
 
     ~H"""
     <div class="flex items-center gap-4">
@@ -388,15 +395,25 @@ defmodule JapaneseWeb.LexiconPanel do
       </div>
     </.section>
 
-    <button
-      type="button"
-      phx-click="used_in"
-      phx-target={@target}
-      phx-value-char={@char}
-      class="mt-4 text-sm text-blue-700 dark:text-blue-400 hover:underline"
-    >
-      Kanji containing {@char} →
-    </button>
+    <%= if @hosts do %>
+      <details id={"used-in-kanji-#{@char}"} class="mt-4">
+        <summary class="cursor-pointer text-sm text-blue-700 dark:text-blue-400">
+          Used in kanji ({length(@hosts)})
+        </summary>
+        <p :if={@hosts == []} class="mt-2 text-sm text-zinc-500">None.</p>
+        <.host_grid hosts={@hosts} target={@target} class="mt-2" />
+      </details>
+    <% else %>
+      <button
+        type="button"
+        phx-click="used_in"
+        phx-target={@target}
+        phx-value-char={@char}
+        class="mt-4 text-sm text-blue-700 dark:text-blue-400 hover:underline"
+      >
+        Kanji containing {@char} →
+      </button>
+    <% end %>
 
     <.section title={words_title(@char, @filter, @result)}>
       <button
@@ -410,7 +427,7 @@ defmodule JapaneseWeb.LexiconPanel do
         Show all readings
       </button>
       <p :if={@result["vocabulary"] == []} class="text-sm text-zinc-500">None.</p>
-      <.word_list words={@result["vocabulary"]} target={@target} />
+      <.word_list words={@result["vocabulary"]} highlight={@char} target={@target} />
       <p
         :if={!@filter and @result["vocabulary_total"] > length(@result["vocabulary"])}
         class="mt-2 text-xs text-zinc-500 dark:text-zinc-400"
@@ -432,7 +449,15 @@ defmodule JapaneseWeb.LexiconPanel do
       {length(@hosts)} kanji containing <span class="font-serif">{@result["character"]}</span>
     </p>
     <p :if={@hosts == []} class="text-sm text-zinc-500">None.</p>
-    <div class="grid grid-cols-2 gap-2">
+    <.host_grid hosts={@hosts} target={@target} />
+    """
+  end
+
+  defp host_grid(assigns) do
+    assigns = assign_new(assigns, :class, fn -> nil end)
+
+    ~H"""
+    <div class={["grid grid-cols-2 gap-2", @class]}>
       <button
         :for={host <- @hosts}
         type="button"
@@ -464,8 +489,14 @@ defmodule JapaneseWeb.LexiconPanel do
     """
   end
 
+  # A list of words. Vocabulary lists pass `highlight` (the card's kanji or
+  # the entry's spelling): they show each word's ruby when it fits the word,
+  # with that text marked in it.
   defp word_list(assigns) do
-    assigns = assign_new(assigns, :words, fn -> [] end)
+    assigns =
+      assigns
+      |> assign_new(:words, fn -> [] end)
+      |> assign_new(:highlight, fn -> nil end)
 
     ~H"""
     <ul class="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -473,11 +504,24 @@ defmodule JapaneseWeb.LexiconPanel do
         <.word_button
           id={word["id"]}
           target={@target}
-          class="flex w-full items-baseline gap-2 py-1.5 text-left"
+          class={[
+            "flex w-full items-baseline gap-2 text-left",
+            if(@highlight, do: "py-2 leading-loose", else: "py-1.5")
+          ]}
         >
-          <span class="font-serif text-lg">{word["id"]["spelling"]}</span>
+          <span class="font-serif text-lg">
+            <%= if @highlight do %>
+              <.ruby
+                ruby={row_ruby(word)}
+                text={word["id"]["spelling"]}
+                highlight={@highlight}
+              />
+            <% else %>
+              {word["id"]["spelling"]}
+            <% end %>
+          </span>
           <span
-            :if={word["id"]["reading"] != word["id"]["spelling"]}
+            :if={!(@highlight && row_ruby(word)) and word["id"]["reading"] != word["id"]["spelling"]}
             class="text-xs text-zinc-500 dark:text-zinc-400"
           >
             {word["id"]["reading"]}
@@ -555,23 +599,63 @@ defmodule JapaneseWeb.LexiconPanel do
   end
 
   # Built as one string: any whitespace between the pieces (which the HEEx
-  # formatter would add) shows as gaps inside the word.
+  # formatter would add) shows as gaps inside the word. `highlight` marks
+  # where that text occurs in the written word, inside the ruby bases, so a
+  # group keeps its one reading.
   defp ruby(assigns) do
-    esc = &Phoenix.HTML.html_escape/1
+    assigns = assign_new(assigns, :highlight, fn -> nil end)
+    marks = occurrences(assigns.text, assigns.highlight)
 
-    html =
-      Enum.map(ruby_segments(assigns.ruby, assigns.text), fn
-        {base, nil} ->
-          safe(esc.(base))
+    {html, _} =
+      Enum.map_reduce(ruby_segments(assigns.ruby, assigns.text), 0, fn {base, rt}, at ->
+        chars = String.graphemes(base)
+        base = marked(chars, at, marks)
 
-        {base, rt} ->
-          ["<ruby>", safe(esc.(base)), ~s(<rt class="text-sm">), safe(esc.(rt)), "</rt></ruby>"]
+        html =
+          if rt,
+            do: ["<ruby>", base, ~s(<rt class="text-sm">), escape(rt), "</rt></ruby>"],
+            else: base
+
+        {html, at + length(chars)}
       end)
 
     assigns = assign(assigns, :html, {:safe, html})
 
     ~H"{@html}"
   end
+
+  defp marked(chars, at, marks) do
+    chars
+    |> Enum.with_index(at)
+    |> Enum.chunk_by(fn {_, i} -> MapSet.member?(marks, i) end)
+    |> Enum.map(fn [{_, i} | _] = run ->
+      text = escape(Enum.map_join(run, &elem(&1, 0)))
+
+      if MapSet.member?(marks, i),
+        do: [
+          ~s(<mark class="rounded-sm bg-amber-200/70 text-inherit dark:bg-amber-500/30">),
+          text,
+          "</mark>"
+        ],
+        else: text
+    end)
+  end
+
+  # Grapheme positions in `text` covered by occurrences of `target`.
+  defp occurrences(_text, target) when target in [nil, ""], do: MapSet.new()
+
+  defp occurrences(text, target) do
+    chars = String.graphemes(text)
+    want = String.graphemes(target)
+    n = length(want)
+
+    0..(length(chars) - n)//1
+    |> Enum.filter(&(Enum.slice(chars, &1, n) == want))
+    |> Enum.flat_map(&Enum.to_list(&1..(&1 + n - 1)))
+    |> MapSet.new()
+  end
+
+  defp escape(text), do: text |> Phoenix.HTML.html_escape() |> safe()
 
   defp safe({:safe, iodata}), do: iodata
 
@@ -640,6 +724,27 @@ defmodule JapaneseWeb.LexiconPanel do
     |> Enum.filter(&Regex.match?(~r/^\p{Han}$/u, &1))
     |> Enum.uniq()
   end
+
+  # A vocabulary row's optional `ruby`, from newer jpdbalt: only if it spells
+  # out exactly the row's word and reading, so a bad one can't garble it.
+  defp row_ruby(%{"ruby" => ruby, "id" => %{"spelling" => spelling, "reading" => reading}})
+       when is_binary(ruby) and is_binary(spelling) and is_binary(reading) do
+    segments = ruby_segments(ruby, spelling)
+
+    if Enum.map_join(segments, &elem(&1, 0)) == spelling and
+         Enum.map_join(segments, fn {base, rt} -> rt || base end) == reading,
+       do: ruby
+  end
+
+  defp row_ruby(_word), do: nil
+
+  # A kanji card's optional `used_in_kanji` (the kanji containing it), from
+  # newer jpdbalt; nil when absent or malformed, for the older separate view.
+  defp used_in_kanji(%{"used_in_kanji" => hosts}) when is_list(hosts) do
+    Enum.filter(hosts, &match?(%{"character" => c} when is_binary(c) and c != "", &1))
+  end
+
+  defp used_in_kanji(_result), do: nil
 
   # An entry's optional `kanji_keywords` (glyph => keyword), from newer
   # jpdbalt. Older servers omit it; anything malformed just leaves the

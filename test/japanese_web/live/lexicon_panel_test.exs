@@ -340,6 +340,184 @@ defmodule JapaneseWeb.LexiconPanelTest do
     assert body(view) =~ "Is jpdbalt-server running?"
   end
 
+  describe "vocabulary ruby and kanji containing a kanji" do
+    @mark ~s(<mark class="rounded-sm bg-amber-200/70 text-inherit dark:bg-amber-500/30">)
+    @rt ~s(<rt class="text-sm">)
+
+    defp row(view, spelling),
+      do:
+        view
+        |> element(~s(#lexicon-panel button[phx-click=entry][phx-value-spelling="#{spelling}"]))
+        |> render()
+
+    defp put_ruby(card, spelling, ruby) do
+      Map.update!(card, "vocabulary", fn rows ->
+        Enum.map(rows, fn
+          %{"id" => %{"spelling" => ^spelling}} = row -> Map.put(row, "ruby", ruby)
+          row -> row
+        end)
+      end)
+    end
+
+    test "a kanji card's words have ruby, with the kanji marked in the written word",
+         %{conn: conn} do
+      view = open_page(conn)
+      Mimic.expect(Lexicon, :lookup, fn "女", [mode: :kanji] -> {:ok, fixture("a35_kanji_jo")} end)
+
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "女"})
+
+      # 女の子: the reading is ruby, not a separate おんなのこ.
+      assert row(view, "女の子") =~
+               "<ruby>#{@mark}女</mark>#{@rt}おんな</rt></ruby>の<ruby>子#{@rt}こ</rt></ruby>"
+
+      refute row(view, "女の子") =~ ~r/>\s*おんなのこ\s*</
+
+      # Grouped: 貴女 keeps one reading over both kanji; only 女 is marked.
+      assert row(view, "貴女") =~ "<ruby>貴#{@mark}女</mark>#{@rt}あなた</rt></ruby>"
+      assert row(view, "貴女達") =~ "<ruby>貴#{@mark}女</mark>#{@rt}あなた</rt></ruby><ruby>達"
+    end
+
+    test "an entry's words mark the selected word across ruby groups", %{conn: conn} do
+      view = open_page(conn)
+      words = fixture("a35_entry_onnanoko_words")
+
+      Mimic.expect(Lexicon, :entry, fn %{"spelling" => "女の子"}, [vocabulary: true] ->
+        {:ok, words}
+      end)
+
+      view
+      |> element("#lexicon-panel")
+      |> render_hook("entry_words", words["id"])
+
+      assert row(view, "女の子の日") =~
+               "<ruby>#{@mark}女</mark>#{@rt}おんな</rt></ruby>#{@mark}の</mark>" <>
+                 "<ruby>#{@mark}子</mark>#{@rt}こ</rt></ruby>の<ruby>日#{@rt}ひ</rt></ruby>"
+
+      assert row(view, "女の子座り") =~ "<ruby>座#{@rt}ずわ</rt></ruby>り"
+      # Not the headword, spellings or search.
+      refute view |> element("#lexicon-panel-body > div") |> render() =~ "<mark"
+    end
+
+    test "missing or mismatched ruby falls back to the word and its reading", %{conn: conn} do
+      view = open_page(conn)
+
+      card =
+        fixture("a35_kanji_jo")
+        |> put_ruby("女性", nil)
+        |> put_ruby("少女", "少[しょう] 女[おんな]")
+        |> put_ruby("女子", 5)
+        |> Map.update!("vocabulary", fn [first | rest] -> [Map.delete(first, "ruby") | rest] end)
+
+      Mimic.expect(Lexicon, :lookup, fn "女", [mode: :kanji] -> {:ok, card} end)
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "女"})
+
+      for {spelling, reading} <- [{"女性", "じょせい"}, {"少女", "しょうじょ"}, {"女子", "じょし"}, {"貴女", "あなた"}] do
+        html = row(view, spelling)
+        refute html =~ "<ruby>"
+        assert html =~ "#{@mark}女</mark>"
+        assert html =~ ~r/>\s*#{reading}\s*</
+      end
+
+      assert row(view, "女の子") =~ "<ruby>"
+    end
+
+    test "Composed of shows no ruby or marks", %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "生野菜", [] ->
+        {:ok, fixture("entry_namayasai_composed")}
+      end)
+
+      lookup(view, "生野菜")
+
+      parts = section_html(view, "Composed of")
+      refute parts =~ "<mark"
+      refute parts =~ "<ruby>"
+    end
+
+    test "Used in kanji: collapsed, counted, in order; part -> card -> host -> Back -> Back",
+         %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "安", [mode: :kanji] -> {:ok, fixture("a35_kanji_an")} end)
+      Mimic.expect(Lexicon, :lookup, fn "女", [mode: :kanji] -> {:ok, fixture("a35_kanji_jo")} end)
+
+      Mimic.expect(Lexicon, :lookup, fn "要", [mode: :kanji] -> {:ok, fixture("a35_kanji_you")} end)
+
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "安"})
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+
+      # 安's part 女
+      view
+      |> element(~s(#lexicon-panel button[phx-click=kanji][phx-value-char="女"]), "woman")
+      |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+
+      assert has_element?(
+               view,
+               "details#used-in-kanji-女:not([open]) summary",
+               "Used in kanji (170)"
+             )
+
+      refute has_element?(view, "#lexicon-panel button[phx-click=used_in]")
+
+      hosts = view |> element("details#used-in-kanji-女") |> render()
+
+      assert :binary.match(hosts, ~s(phx-value-char="要")) <
+               :binary.match(hosts, ~s(phx-value-char="安"))
+
+      assert :binary.match(hosts, ~s(phx-value-char="安")) <
+               :binary.match(hosts, ~s(phx-value-char="数"))
+
+      view
+      |> element(~s(details#used-in-kanji-女 button[phx-value-char="要"]))
+      |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"3\"]")
+      assert body(view) =~ "need"
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      assert has_element?(view, "details#used-in-kanji-女")
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert has_element?(view, "details#used-in-kanji-安")
+    end
+
+    test "Used in kanji: empty is none; absent or malformed keeps the separate view",
+         %{conn: conn} do
+      view = open_page(conn)
+      card = fixture("a35_kanji_you")
+
+      for {payload, expect} <- [
+            {Map.put(card, "used_in_kanji", []), :none},
+            {Map.delete(card, "used_in_kanji"), :button},
+            {Map.put(card, "used_in_kanji", %{"女" => true}), :button}
+          ] do
+        Mimic.expect(Lexicon, :lookup, fn "要", [mode: :kanji] -> {:ok, payload} end)
+        view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "要"})
+
+        case expect do
+          :none ->
+            assert has_element?(view, "details#used-in-kanji-要 summary", "Used in kanji (0)")
+            assert has_element?(view, "details#used-in-kanji-要", "None.")
+            refute has_element?(view, "#lexicon-panel button[phx-click=used_in]")
+
+          :button ->
+            refute has_element?(view, "details#used-in-kanji-要")
+
+            assert has_element?(
+                     view,
+                     "#lexicon-panel button[phx-click=used_in]",
+                     "Kanji containing 要"
+                   )
+        end
+      end
+    end
+  end
+
   test "ruby_segments/2 and kanji_in/1" do
     assert LexiconPanel.ruby_segments("小[しょう] 学[がっ] 校[こう]", "小学校") ==
              [{"小", "しょう"}, {"学", "がっ"}, {"校", "こう"}]
