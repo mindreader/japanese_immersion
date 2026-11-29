@@ -131,6 +131,14 @@ html[data-theme-pref="dark"] .theme-opt-dark {
   visibility: visible;
 }
 
+/* Dictionary ruby (JapaneseWeb.LexiconPanel): readings scale with the word
+   they sit over, from the large headword to list rows, but never below
+   10px. A <mark> on the base doesn't change it. */
+#lexicon-panel rt {
+  font-size: max(0.5em, 10px);
+  line-height: 1.1;
+}
+
 /* Floating buttons that the dictionary panel (JapaneseWeb.LexiconPanel)
    would cover while open: above its bottom sheet on a phone, left of its
    side panel on a desktop. */

@@ -52,7 +52,7 @@ defmodule JapaneseWeb.LexiconPanelTest do
 
     assert has_element?(view, "#lexicon-panel[data-lexicon-open][data-depth=\"1\"]")
     html = body(view)
-    assert html =~ ~s(<ruby>来<rt class="text-sm">らい</rt></ruby><ruby>訪)
+    assert html =~ ~s(<ruby>来<rt>らい</rt></ruby><ruby>訪)
     assert html =~ "visitor; caller"
     assert html =~ "#17,226"
 
@@ -342,7 +342,7 @@ defmodule JapaneseWeb.LexiconPanelTest do
 
   describe "vocabulary ruby and kanji containing a kanji" do
     @mark ~s(<mark class="rounded-sm bg-amber-200/70 text-inherit dark:bg-amber-500/30">)
-    @rt ~s(<rt class="text-sm">)
+    @rt "<rt>"
 
     defp row(view, spelling),
       do:
@@ -484,6 +484,27 @@ defmodule JapaneseWeb.LexiconPanelTest do
       view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
       assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
       assert has_element?(view, "details#used-in-kanji-安")
+    end
+
+    test "a card's parts are a folded Composed of, just before Used in kanji", %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "鳴", [mode: :kanji] -> {:ok, fixture("kanji")} end)
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "鳴"})
+
+      assert has_element?(view, "details#composed-of-鳴:not([open]) summary", "Composed of (2)")
+      assert has_element?(view, ~s(details#composed-of-鳴 button[phx-value-char="口"]), "mouth")
+      assert has_element?(view, ~s(details#composed-of-鳴 button[phx-value-char="鳥"]), "bird")
+      refute body(view) =~ "Parts"
+
+      Mimic.expect(Lexicon, :lookup, fn "安", [mode: :kanji] -> {:ok, fixture("a35_kanji_an")} end)
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "安"})
+
+      html = body(view)
+      assert length(String.split(html, "<details")) == 3
+
+      assert :binary.match(html, ~s(id="composed-of-安")) <
+               :binary.match(html, ~s(id="used-in-kanji-安"))
     end
 
     test "Used in kanji: empty is none; absent or malformed keeps the separate view",

@@ -384,8 +384,11 @@ defmodule JapaneseWeb.LexiconPanel do
       </div>
     </.section>
 
-    <.section :if={@result["components"] != []} title="Parts">
-      <div class="flex flex-wrap gap-2">
+    <details :if={@result["components"] != []} id={"composed-of-#{@char}"} class="mt-5">
+      <summary class="cursor-pointer text-sm text-blue-700 dark:text-blue-400">
+        Composed of ({length(@result["components"])})
+      </summary>
+      <div class="mt-2 flex flex-wrap gap-2">
         <.kanji_button
           :for={part <- @result["components"]}
           char={part["element"]}
@@ -393,10 +396,10 @@ defmodule JapaneseWeb.LexiconPanel do
           target={@target}
         />
       </div>
-    </.section>
+    </details>
 
     <%= if @hosts do %>
-      <details id={"used-in-kanji-#{@char}"} class="mt-4">
+      <details id={"used-in-kanji-#{@char}"} class="mt-3">
         <summary class="cursor-pointer text-sm text-blue-700 dark:text-blue-400">
           Used in kanji ({length(@hosts)})
         </summary>
@@ -613,7 +616,7 @@ defmodule JapaneseWeb.LexiconPanel do
 
         html =
           if rt,
-            do: ["<ruby>", base, ~s(<rt class="text-sm">), escape(rt), "</rt></ruby>"],
+            do: ["<ruby>", base, "<rt>", escape(rt), "</rt></ruby>"],
             else: base
 
         {html, at + length(chars)}
