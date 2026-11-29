@@ -167,6 +167,44 @@ defmodule JapaneseWeb.LexiconPanelTest do
       assert section_html(view, "Composed of") =~ "raw; uncooked"
     end
 
+    test "彼女's parts both open, including a spelling share without a percent",
+         %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.stub(Lexicon, :lookup, fn "彼女", [] -> {:ok, fixture("entry_kanojo")} end)
+
+      Mimic.stub(Lexicon, :entry, fn
+        %{"seq" => "2845746", "spelling" => "彼", "reading" => "かの"}, _ ->
+          {:ok, fixture("entry_kano")}
+
+        %{"seq" => "1344940", "spelling" => "女", "reading" => "じょ"}, _ ->
+          {:ok, fixture("entry_jo")}
+      end)
+
+      lookup(view, "彼女")
+
+      for {spelling, shown} <- [{"彼", "the one and only"}, {"女", "daughter"}] do
+        view
+        |> element(~s(#lexicon-panel button[phx-click=entry][phx-value-spelling="#{spelling}"]))
+        |> render_click()
+
+        assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+        assert body(view) =~ shown
+
+        view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+        assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+        assert section_html(view, "Composed of") =~ "woman"
+      end
+
+      # 彼の has no measured share: listed, without a percentage.
+      view
+      |> element(~s(#lexicon-panel button[phx-click=entry][phx-value-spelling="彼"]))
+      |> render_click()
+
+      assert section_html(view, "Spellings") =~ "彼の"
+      assert section_html(view, "Spellings") =~ ~r/彼の\s*<\/button>\s*<\/span>/
+    end
+
     test "skips malformed parts", %{conn: conn} do
       view = open_page(conn)
 

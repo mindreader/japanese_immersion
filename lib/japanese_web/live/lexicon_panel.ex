@@ -292,7 +292,10 @@ defmodule JapaneseWeb.LexiconPanel do
           <% else %>
             <span class="font-serif">{share["spelling"]}</span>
           <% end %>
-          <span class="text-xs text-zinc-500 dark:text-zinc-400">{round(share["percent"])}%</span>
+          <%!-- null for a spelling jpdbalt has no corpus count for --%>
+          <span :if={is_number(share["percent"])} class="text-xs text-zinc-500 dark:text-zinc-400">
+            {round(share["percent"])}%
+          </span>
         </span>
       </div>
     </.section>
