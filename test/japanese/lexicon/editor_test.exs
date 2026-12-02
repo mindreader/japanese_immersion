@@ -79,4 +79,107 @@ defmodule Japanese.Lexicon.EditorTest do
     assert Phoenix.Logger.filter_values(%{"unlock" => "s", "nonce" => "n"}) ==
              %{"unlock" => "[FILTERED]", "nonce" => "n"}
   end
+
+  describe "systemd credentials" do
+    @dir "/run/credentials/japanese-immersion.service"
+    @cred @dir <> "/editor-unlock"
+
+    defp stat(type, uid, gid, mode),
+      do: {:ok, %File.Stat{type: type, uid: uid, gid: gid, mode: mode}}
+
+    # What systemd sets up, as File.lstat/1 would see it.
+    @layout %{
+      "/run" => {:directory, 0, 0, 0o40755},
+      "/run/credentials" => {:directory, 0, 0, 0o40755},
+      @dir => {:directory, 0, 0, 0o40500},
+      @cred => {:regular, 0, 0, 0o100440}
+    }
+
+    defp lstat(layout) do
+      fn path ->
+        case layout[path] do
+          {type, uid, gid, mode} -> stat(type, uid, gid, mode)
+          nil -> {:error, :enoent}
+        end
+      end
+    end
+
+    defp credential?(changes \\ %{}, path \\ @cred, dir \\ @dir),
+      do: Editor.credential?(path, dir, lstat(Map.merge(@layout, changes)))
+
+    test "root:root 0440 in the service's root-only directory" do
+      assert credential?()
+      assert credential?(%{@dir => {:directory, 0, 0, 0o40550}})
+      assert credential?(%{"/run" => {:directory, 0, 5, 0o41755}})
+    end
+
+    test "only the exact path, named by CREDENTIALS_DIRECTORY byte for byte" do
+      refute credential?(%{}, @cred, nil)
+      refute credential?(%{}, @cred, @dir <> "/")
+      refute credential?(%{}, @cred, "/run/credentials/other.service")
+      refute credential?(%{}, "/run/credentials/other.service/editor-unlock", @dir)
+      refute credential?(%{}, @dir <> "/sub/editor-unlock", @dir)
+      refute credential?(%{}, @dir <> "//editor-unlock", @dir)
+      refute credential?(%{}, @dir <> "/../japanese-immersion.service/editor-unlock", @dir)
+      refute credential?(%{}, @dir <> "/", @dir)
+      refute credential?(%{}, @dir <> "/..", @dir)
+      refute credential?(%{}, "/run/./credentials/japanese-immersion.service/editor-unlock", @dir)
+    end
+
+    test "anything else about the layout is refused" do
+      for changes <- [
+            # the file
+            %{@cred => {:regular, 0, 0, 0o100400}},
+            %{@cred => {:regular, 0, 0, 0o100444}},
+            %{@cred => {:regular, 0, 0, 0o100640}},
+            %{@cred => {:regular, 0, 0, 0o102440}},
+            %{@cred => {:regular, 0, 0, 0o101440}},
+            %{@cred => {:regular, 1000, 0, 0o100440}},
+            %{@cred => {:regular, 0, 1000, 0o100440}},
+            %{@cred => {:symlink, 0, 0, 0o120777}},
+            %{@cred => {:directory, 0, 0, 0o40440}},
+            %{@cred => nil},
+            # the service directory
+            %{@dir => {:directory, 0, 0, 0o40700}},
+            %{@dir => {:directory, 0, 0, 0o40555}},
+            %{@dir => {:directory, 0, 1000, 0o40500}},
+            %{@dir => {:directory, 1000, 0, 0o40500}},
+            %{@dir => {:symlink, 0, 0, 0o120777}},
+            # the directories above it
+            %{"/run" => {:directory, 0, 0, 0o40775}},
+            %{"/run" => {:directory, 1000, 0, 0o40755}},
+            %{"/run" => {:symlink, 0, 0, 0o120777}},
+            %{"/run/credentials" => {:directory, 0, 0, 0o40757}},
+            %{"/run/credentials" => {:symlink, 0, 0, 0o120777}},
+            %{"/run/credentials" => nil}
+          ] do
+        refute credential?(changes), inspect(changes)
+      end
+    end
+
+    test "ordinary files keep the private-file rule, CREDENTIALS_DIRECTORY or not",
+         %{tmp_dir: dir} do
+      base = editor_config(dir)
+      group = secret_file!(dir, "group", unlock(), 0o440)
+      world = secret_file!(dir, "world", unlock(), 0o644)
+      owner_only = secret_file!(dir, "owner-only", unlock(), 0o400)
+      link = Path.join(dir, "link")
+      File.ln_s!(group, link)
+
+      for credentials_directory <- [nil, dir] do
+        if credentials_directory,
+          do: System.put_env("CREDENTIALS_DIRECTORY", credentials_directory),
+          else: System.delete_env("CREDENTIALS_DIRECTORY")
+
+        assert {:ok, _} = Editor.load(Keyword.put(base, :unlock_file, owner_only), @upstream)
+
+        for path <- [group, world, link] do
+          assert {:error, problem} = Editor.load(Keyword.put(base, :unlock_file, path), @upstream)
+          assert problem =~ "readable by others"
+        end
+      end
+    after
+      System.delete_env("CREDENTIALS_DIRECTORY")
+    end
+  end
 end

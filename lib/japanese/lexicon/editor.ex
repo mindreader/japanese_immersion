@@ -21,7 +21,15 @@ defmodule Japanese.Lexicon.Editor do
   Each secret file holds one token of at least 32 base64url characters
   (`A-Z a-z 0-9 - _`), optionally ending in a newline, and must not be
   readable by group or others (mode 0600 or 0400, owned by the service
-  user). Make two distinct random ones, e.g.
+  user). The one exception is a systemd credential of the
+  `japanese-immersion` service (`LoadCredential=`), passed as
+  `$CREDENTIALS_DIRECTORY/NAME`: exactly
+  `/run/credentials/japanese-immersion.service/NAME`, with
+  `CREDENTIALS_DIRECTORY` set to that directory by systemd, the directory
+  root:root 0500 or 0550 under root-owned `/run` and `/run/credentials`, and
+  the file a plain root:root 0440 file (no symlinks anywhere). The reader
+  doesn't get around the OS: if systemd doesn't let the service read it, it
+  still can't. Make two distinct random ones, e.g.
 
       umask 077
       head -c 32 /dev/urandom | basenc --base64url | tr -d = > keyword-token
@@ -131,8 +139,11 @@ defmodule Japanese.Lexicon.Editor do
   defp secret(path, name) when path in [nil, ""], do: {:error, "#{name} is not set"}
 
   defp secret(path, name) do
-    with {:ok, %File.Stat{type: :regular, mode: mode}} <- File.stat(path),
-         true <- Bitwise.band(mode, 0o077) == 0 || {:error, "#{name} is readable by others"},
+    private? = fn -> private_file?(path) end
+
+    with true <-
+           credential?(path, System.get_env("CREDENTIALS_DIRECTORY"), &File.lstat/1) ||
+             private?.() || {:error, "#{name} is readable by others"},
          {:ok, contents} <- File.read(path),
          token = String.replace_suffix(contents, "\n", ""),
          true <-
@@ -143,6 +154,45 @@ defmodule Japanese.Lexicon.Editor do
       _ -> {:error, "#{name} can't be read"}
     end
   end
+
+  # A regular file no one else can read (the rule for any other path).
+  defp private_file?(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, mode: mode}} -> Bitwise.band(mode, 0o077) == 0
+      {:ok, _} -> {:error, :not_regular}
+      {:error, _} = error -> error
+    end
+  end
+
+  @credentials "/run/credentials/japanese-immersion.service"
+
+  @doc false
+  # A systemd credential (LoadCredential=) of this service: systemd makes
+  # them root:root 0440 in a root-only directory and lets the service read
+  # them, so the trusted directory, not the file's group bits, keeps them
+  # private. Only the exact path, with CREDENTIALS_DIRECTORY saying so byte
+  # for byte, and nothing on the way a symlink. `lstat` is File.lstat/1.
+  def credential?(path, credentials_directory, lstat) do
+    with @credentials <- credentials_directory,
+         @credentials <> "/" <> basename <- path,
+         true <- basename not in ["", ".", ".."] and not String.contains?(basename, ["/", <<0>>]),
+         true <- root_dir?(lstat.("/run"), :not_writable),
+         true <- root_dir?(lstat.("/run/credentials"), :not_writable),
+         true <- root_dir?(lstat.(@credentials), :service),
+         {:ok, %File.Stat{type: :regular, uid: 0, gid: 0, mode: mode}} <- lstat.(path) do
+      Bitwise.band(mode, 0o7777) == 0o440
+    else
+      _ -> false
+    end
+  end
+
+  defp root_dir?({:ok, %File.Stat{type: :directory, uid: 0, mode: mode}}, :not_writable),
+    do: Bitwise.band(mode, 0o022) == 0
+
+  defp root_dir?({:ok, %File.Stat{type: :directory, uid: 0, gid: 0, mode: mode}}, :service),
+    do: Bitwise.band(mode, 0o7777) in [0o500, 0o550]
+
+  defp root_dir?(_stat, _rule), do: false
 
   defp distinct(same, same), do: {:error, "the keyword token and the unlock secret are the same"}
   defp distinct(_token, _unlock), do: :ok
