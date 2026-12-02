@@ -10,3 +10,8 @@
 ## Enable deployment without epmd
 ## (requires changing both vm.args and remote.vm.args)
 ##-start_epmd false -erl_epmd_port 6789
+
+## Never start an epmd of our own: a named node registers with the
+## host's shared one (port 4369), which must already be running. For a
+## standalone run without one, set RELEASE_DISTRIBUTION=none.
+-start_epmd false
