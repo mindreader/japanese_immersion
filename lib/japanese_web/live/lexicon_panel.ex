@@ -12,10 +12,17 @@ defmodule JapaneseWeb.LexiconPanel do
 
   Calls to jpdbalt are synchronous: it answers in milliseconds, and fails
   at once when it isn't running.
+
+  With `Japanese.Lexicon.Editor` on, a kanji card has an Edit button for its
+  own keyword. Nothing in the browser is trusted for it: each step checks,
+  in this process, that the unlock is still live, that the card being
+  edited is still the one shown (the `nonce` names the edit), and takes the
+  glyph from that card, never from the event.
   """
   use JapaneseWeb, :live_component
 
   alias Japanese.Lexicon
+  alias Japanese.Lexicon.Editor
 
   # Views kept for Back.
   @max_depth 30
@@ -24,7 +31,7 @@ defmodule JapaneseWeb.LexiconPanel do
 
   @impl Phoenix.LiveComponent
   def mount(socket) do
-    {:ok, assign(socket, views: [], next_key: 1)}
+    {:ok, assign(socket, views: [], next_key: 1, editor: nil, unlocked_until: nil)}
   end
 
   @impl Phoenix.LiveComponent
@@ -49,19 +56,176 @@ defmodule JapaneseWeb.LexiconPanel do
 
   def handle_event("back", _params, socket) do
     case socket.assigns.views do
-      [_current | [_ | _] = previous] -> {:noreply, assign(socket, :views, previous)}
+      [_current | [previous | rest]] ->
+        {:noreply, assign(socket, views: [fresh(previous) | rest], editor: nil)}
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close", _params, socket),
+    do: {:noreply, assign(socket, views: [], editor: nil)}
+
+  # Keyword editing (see the moduledoc). Anything that doesn't fit the edit
+  # in progress is ignored.
+
+  def handle_event("keyword_" <> _, params, socket) when not is_map(params),
+    do: {:noreply, socket}
+
+  def handle_event("keyword_edit", _params, socket) do
+    with true <- Editor.enabled?(),
+         {:ok, key, _glyph} <- editable_card(socket) do
+      editor = %{
+        key: key,
+        nonce: nonce(),
+        stage: :unlock,
+        label: nil,
+        draft: nil,
+        error: nil,
+        attempt: 0
+      }
+
+      socket = assign(socket, :editor, editor)
+      {:noreply, if(unlocked?(socket), do: start_editing(socket), else: socket)}
+    else
       _ -> {:noreply, socket}
     end
   end
 
-  def handle_event("close", _params, socket), do: {:noreply, assign(socket, :views, [])}
+  def handle_event("keyword_unlock", params, socket) do
+    with {:ok, %{stage: :unlock} = editor, _glyph} <- current_edit(socket, params) do
+      if Editor.unlock?(params["unlock"]) do
+        socket
+        |> assign(:unlocked_until, now() + Editor.grant_ms())
+        |> start_editing()
+        |> then(&{:noreply, &1})
+      else
+        editor = %{editor | error: "Couldn't unlock.", attempt: editor.attempt + 1}
+        {:noreply, assign(socket, :editor, editor)}
+      end
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("keyword_save", %{"label" => label} = params, socket) when is_binary(label) do
+    with {:ok, %{stage: :edit}, glyph} <- current_edit(socket, params),
+         {:ok, socket} <- still_unlocked(socket) do
+      socket = assign(socket, :editor, %{socket.assigns.editor | draft: label})
+      label = String.trim(label)
+
+      if valid_label?(label) do
+        {:noreply, keyword_changed(socket, Lexicon.put_keyword(glyph, label))}
+      else
+        {:noreply, edit_error(socket, "Couldn't save that keyword.")}
+      end
+    else
+      {:locked, socket} -> {:noreply, socket}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("keyword_reset", params, socket) do
+    with {:ok, %{stage: :edit}, glyph} <- current_edit(socket, params),
+         {:ok, socket} <- still_unlocked(socket) do
+      {:noreply, keyword_changed(socket, Lexicon.reset_keyword(glyph))}
+    else
+      {:locked, socket} -> {:noreply, socket}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("keyword_cancel", _params, socket),
+    do: {:noreply, assign(socket, :editor, nil)}
+
+  def handle_event("keyword_" <> _, _params, socket), do: {:noreply, socket}
 
   defp open(socket, request) do
-    view = %{key: socket.assigns.next_key, request: request, result: run(request)}
+    view = %{key: socket.assigns.next_key, request: request, result: run(request), stale: false}
 
     socket
     |> assign(:views, Enum.take([view | socket.assigns.views], @max_depth))
     |> assign(:next_key, socket.assigns.next_key + 1)
+    |> assign(:editor, nil)
+  end
+
+  # A view whose keywords may have changed since it was shown, run again.
+  defp fresh(%{stale: true} = view), do: %{view | result: run(view.request), stale: false}
+  defp fresh(view), do: view
+
+  # The kanji card shown now, if it can be edited: its view key and glyph.
+  defp editable_card(socket) do
+    case socket.assigns.views do
+      [%{key: key, result: {:ok, %{"kind" => "kanji", "character" => glyph}}} | _]
+      when is_binary(glyph) and glyph != "" ->
+        {:ok, key, glyph}
+
+      _ ->
+        :error
+    end
+  end
+
+  # The edit in progress, if `params` names it and it is still of the card
+  # shown now.
+  defp current_edit(socket, params) do
+    with true <- Editor.enabled?(),
+         %{nonce: nonce, key: key} = editor <- socket.assigns.editor,
+         sent when is_binary(sent) <- params["nonce"],
+         true <- Plug.Crypto.secure_compare(sent, nonce),
+         {:ok, ^key, glyph} <- editable_card(socket) do
+      {:ok, editor, glyph}
+    else
+      _ -> :error
+    end
+  end
+
+  defp still_unlocked(socket) do
+    if unlocked?(socket) do
+      {:ok, socket}
+    else
+      editor = %{socket.assigns.editor | stage: :unlock, error: "Unlock again.", label: nil}
+      {:locked, assign(socket, editor: editor, unlocked_until: nil)}
+    end
+  end
+
+  defp unlocked?(socket) do
+    until = socket.assigns.unlocked_until
+    is_integer(until) and now() < until
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp nonce, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+
+  defp start_editing(socket) do
+    {:ok, _key, glyph} = editable_card(socket)
+    editor = %{socket.assigns.editor | stage: :edit, error: nil}
+
+    case Lexicon.get_keyword(glyph) do
+      {:ok, label} -> assign(socket, :editor, %{editor | label: label})
+      {:error, _} -> assign(socket, :editor, %{editor | error: "Couldn't load the keyword."})
+    end
+  end
+
+  defp edit_error(socket, message),
+    do: assign(socket, :editor, %{socket.assigns.editor | error: message})
+
+  # Saved or reset: this card again, and the history when Back reaches it.
+  defp keyword_changed(socket, {:ok, _label}) do
+    [current | previous] = socket.assigns.views
+    current = %{current | result: run(current.request)}
+    previous = Enum.map(previous, &%{&1 | stale: true})
+    assign(socket, views: [current | previous], editor: nil)
+  end
+
+  defp keyword_changed(socket, {:error, _}),
+    do: edit_error(socket, "Couldn't save the keyword.")
+
+  # What jpdbalt takes: ≤512 bytes of text, without control characters.
+  defp valid_label?(label) do
+    label != "" and byte_size(label) <= 512 and String.valid?(label) and
+      not Regex.match?(~r/\p{Cc}/u, label)
   end
 
   defp run({:lookup, q}), do: Lexicon.lookup(q, [])
@@ -146,7 +310,13 @@ defmodule JapaneseWeb.LexiconPanel do
         id={"#{@id}-body"}
         class="flex-1 overflow-y-auto px-5 py-4 text-zinc-800 dark:text-zinc-200"
       >
-        <.view :if={@current} view={@current} target={@myself} />
+        <.view
+          :if={@current}
+          view={@current}
+          editor={@editor}
+          editable={Editor.enabled?()}
+          target={@myself}
+        />
       </div>
     </div>
     """
@@ -157,10 +327,17 @@ defmodule JapaneseWeb.LexiconPanel do
     assigns = assign(assigns, result: result, request: assigns.view.request)
 
     case kind do
-      "shortlist" -> ~H"<.shortlist result={@result} request={@request} target={@target} />"
-      "entry" -> ~H"<.entry result={@result} request={@request} target={@target} />"
-      "kanji" -> ~H"<.kanji result={@result} target={@target} />"
-      "used_in_kanji" -> ~H"<.used_in result={@result} target={@target} />"
+      "shortlist" ->
+        ~H"<.shortlist result={@result} request={@request} target={@target} />"
+
+      "entry" ->
+        ~H"<.entry result={@result} request={@request} target={@target} />"
+
+      "kanji" ->
+        ~H"<.kanji result={@result} editor={@editor} editable={@editable} target={@target} />"
+
+      "used_in_kanji" ->
+        ~H"<.used_in result={@result} target={@target} />"
     end
   end
 
@@ -339,12 +516,25 @@ defmodule JapaneseWeb.LexiconPanel do
     <div class="flex items-center gap-4">
       <div class="font-serif text-6xl">{@char}</div>
       <div>
-        <div :if={@result["keyword"]} class="text-xl font-semibold">{@result["keyword"]}</div>
+        <div class="flex items-baseline gap-2">
+          <span :if={@result["keyword"]} class="text-xl font-semibold">{@result["keyword"]}</span>
+          <button
+            :if={@editable and @editor == nil}
+            id="keyword-edit"
+            type="button"
+            phx-click="keyword_edit"
+            phx-target={@target}
+            class="text-xs text-zinc-400 hover:text-zinc-600 hover:underline dark:hover:text-zinc-300"
+          >
+            Edit
+          </button>
+        </div>
         <div class="text-sm text-zinc-600 dark:text-zinc-400">
           {Enum.join(@result["meanings"], "; ")}
         </div>
       </div>
     </div>
+    <.keyword_editor :if={@editor} editor={@editor} char={@char} target={@target} />
 
     <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
       <dt :if={@result["onyomi"] != []} class="text-zinc-500 dark:text-zinc-400">On</dt>
@@ -440,6 +630,92 @@ defmodule JapaneseWeb.LexiconPanel do
     </.section>
 
     <.jpdb_link q={@char} class="mt-6" />
+    """
+  end
+
+  # The unlock secret is only ever submitted: no phx-change, and the form is
+  # replaced after each try, so nothing keeps it.
+  defp keyword_editor(%{editor: %{stage: :unlock}} = assigns) do
+    ~H"""
+    <form
+      id={"keyword-unlock-#{@editor.attempt}"}
+      phx-submit="keyword_unlock"
+      phx-target={@target}
+      class="mt-3 flex flex-wrap items-center gap-2 text-sm"
+    >
+      <input type="hidden" name="nonce" value={@editor.nonce} />
+      <input
+        type="password"
+        name="unlock"
+        value=""
+        autocomplete="off"
+        aria-label="Unlock secret"
+        placeholder="Unlock secret"
+        class="min-w-0 flex-1 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-2 py-1"
+      />
+      <button
+        type="submit"
+        class="rounded-lg bg-zinc-900 px-3 py-1 text-white dark:bg-zinc-100 dark:text-zinc-900"
+      >
+        Unlock
+      </button>
+      <.cancel_edit target={@target} />
+      <p :if={@editor.error} class="w-full text-amber-700 dark:text-amber-400">{@editor.error}</p>
+    </form>
+    """
+  end
+
+  defp keyword_editor(%{editor: %{stage: :edit}} = assigns) do
+    ~H"""
+    <form
+      id={"keyword-form-#{@editor.nonce}"}
+      phx-submit="keyword_save"
+      phx-target={@target}
+      class="mt-3 flex flex-wrap items-center gap-2 text-sm"
+    >
+      <input type="hidden" name="nonce" value={@editor.nonce} />
+      <input
+        type="text"
+        name="label"
+        value={@editor.draft || @editor.label}
+        autocomplete="off"
+        maxlength="512"
+        aria-label={"Keyword for #{@char}"}
+        placeholder={"Keyword for #{@char}"}
+        class="min-w-0 flex-1 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-2 py-1"
+      />
+      <button
+        type="submit"
+        class="rounded-lg bg-zinc-900 px-3 py-1 text-white dark:bg-zinc-100 dark:text-zinc-900"
+      >
+        Save
+      </button>
+      <button
+        :if={@editor.label}
+        type="button"
+        phx-click="keyword_reset"
+        phx-value-nonce={@editor.nonce}
+        phx-target={@target}
+        class="rounded-lg px-2 py-1 text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+      >
+        Reset
+      </button>
+      <.cancel_edit target={@target} />
+      <p :if={@editor.error} class="w-full text-amber-700 dark:text-amber-400">{@editor.error}</p>
+    </form>
+    """
+  end
+
+  defp cancel_edit(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-click="keyword_cancel"
+      phx-target={@target}
+      class="rounded-lg px-2 py-1 text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+    >
+      Cancel
+    </button>
     """
   end
 

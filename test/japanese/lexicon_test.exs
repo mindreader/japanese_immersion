@@ -94,4 +94,75 @@ defmodule Test.Japanese.Lexicon do
     id = %{"seq" => 1, "spelling" => "止まる", "reading" => "とまる"}
     assert {:ok, %{"kind" => "entry"}} = Lexicon.entry(id, vocabulary: true)
   end
+
+  describe "keywords" do
+    @describetag :tmp_dir
+
+    import Japanese.EditorFixtures
+
+    test "off: nothing is sent" do
+      Mimic.reject(&Req.request/1)
+      assert Lexicon.get_keyword("時") == {:error, :unavailable}
+      assert Lexicon.put_keyword("時", "o'clock") == {:error, :unavailable}
+      assert Lexicon.reset_keyword("時") == {:error, :unavailable}
+    end
+
+    test "on: the bearer to the configured URL only, the label as text", %{tmp_dir: dir} do
+      enable_editor!(dir)
+
+      Mimic.expect(Req, :request, 3, fn opts ->
+        assert opts[:url] == "http://127.0.0.1:7457/v1/keywords"
+        assert opts[:params] == [glyph: "時"]
+        assert {"authorization", "Bearer " <> token()} in opts[:headers]
+        assert opts[:redirect] == false
+        assert opts[:retry] == false
+        send(self(), {:sent, opts[:method], opts[:body], opts[:headers]})
+        label = if opts[:method] == :put, do: opts[:body]
+        {:ok, %Req.Response{status: 200, body: %{"glyph" => "時", "label" => label}}}
+      end)
+
+      assert Lexicon.get_keyword("時") == {:ok, nil}
+      assert Lexicon.put_keyword("時", "o'clock") == {:ok, "o'clock"}
+      assert Lexicon.reset_keyword("時") == {:ok, nil}
+
+      assert_received {:sent, :get, nil, _}
+      assert_received {:sent, :put, "o'clock", headers}
+      assert {"content-type", "text/plain; charset=utf-8"} in headers
+      assert_received {:sent, :delete, nil, _}
+    end
+
+    test "every failure is the same, and nothing secret is logged", %{tmp_dir: dir} do
+      enable_editor!(dir)
+
+      responses = [
+        {:ok, %Req.Response{status: 401, body: %{"error" => "unauthorized"}}},
+        {:ok, %Req.Response{status: 302, headers: %{"location" => ["https://evil.example"]}}},
+        {:ok, %Req.Response{status: 200, body: %{"glyph" => "日", "label" => "sun"}}},
+        {:ok, %Req.Response{status: 200, body: "not json"}},
+        {:error, %Req.TransportError{reason: :econnrefused}}
+      ]
+
+      Mimic.expect(Req, :request, length(responses), fn _opts ->
+        [response | rest] = Process.get(:responses, responses)
+        Process.put(:responses, rest)
+        response
+      end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for _ <- responses,
+              do: assert(Lexicon.put_keyword("時", "secret-label") == {:error, :unavailable})
+        end)
+
+      refute log =~ token()
+      refute log =~ "secret-label"
+    end
+
+    test "only a single glyph", %{tmp_dir: dir} do
+      enable_editor!(dir)
+      Mimic.reject(&Req.request/1)
+      assert Lexicon.get_keyword("時間") == {:error, :unavailable}
+      assert Lexicon.get_keyword("") == {:error, :unavailable}
+    end
+  end
 end

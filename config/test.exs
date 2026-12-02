@@ -5,7 +5,9 @@ import Config
 config :japanese, JapaneseWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "JrxeoWbuylR8tXra10O0cW4Du586QnEf2WA1UdTBcUR1CJRBIPb/6QdPj2Toa8Uf",
-  server: false
+  server: false,
+  # As in dev and prod, so socket tests see only the keyword editor's check.
+  check_origin: false
 
 # Print only warnings and errors during test
 config :logger, level: :warning

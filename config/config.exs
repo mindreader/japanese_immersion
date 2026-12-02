@@ -10,6 +10,10 @@ import Config
 config :japanese,
   generators: [timestamp_type: :utc_datetime]
 
+# Never log these request or LiveView event parameters ("unlock": the
+# keyword editor's secret, see Japanese.Lexicon.Editor).
+config :phoenix, :filter_parameters, ["password", "token", "unlock"]
+
 # Configures the endpoint
 config :japanese, JapaneseWeb.Endpoint,
   url: [host: "localhost"],

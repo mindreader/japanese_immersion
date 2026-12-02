@@ -19,6 +19,9 @@ defmodule Japanese.Application do
         end)
     )
 
+    # Keyword editing in the dictionary panel: off unless fully configured.
+    Japanese.Lexicon.Editor.setup()
+
     children = [
       JapaneseWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:japanese, :dns_cluster_query) || :ignore},

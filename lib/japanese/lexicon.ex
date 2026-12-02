@@ -84,6 +84,22 @@ defmodule Japanese.Lexicon do
   end
 
   @doc """
+  The personal keyword label set for kanji `glyph` (nil if none), through
+  jpdbalt's keyword API with the bearer token of `Japanese.Lexicon.Editor`.
+  Errors are `:unavailable` whatever went wrong.
+  """
+  @spec get_keyword(String.t()) :: {:ok, String.t() | nil} | {:error, :unavailable}
+  def get_keyword(glyph), do: keyword_request(:get, glyph, nil)
+
+  @doc "Sets `glyph`'s personal keyword label. See `get_keyword/1`."
+  @spec put_keyword(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, :unavailable}
+  def put_keyword(glyph, label) when is_binary(label), do: keyword_request(:put, glyph, label)
+
+  @doc "Removes `glyph`'s personal keyword label. See `get_keyword/1`."
+  @spec reset_keyword(String.t()) :: {:ok, String.t() | nil} | {:error, :unavailable}
+  def reset_keyword(glyph), do: keyword_request(:delete, glyph, nil)
+
+  @doc """
   Trims brackets, quotes, punctuation and spaces from both ends of a
   selection. Errors with `{:bad_request, _}` when nothing is left or it is
   too long to be a word.
@@ -135,6 +151,49 @@ defmodule Japanese.Lexicon do
         {:error, :unavailable}
     end
   end
+
+  # The bearer token goes only to the configured URL: no redirects, and
+  # nothing about the request (label, token, body) is logged.
+  defp keyword_request(method, glyph, body) do
+    token = Japanese.Lexicon.Editor.token()
+
+    if token && configured?() && is_binary(glyph) && String.length(glyph) == 1 do
+      content_type = if body, do: [{"content-type", "text/plain; charset=utf-8"}], else: []
+
+      opts = [
+        method: method,
+        url: url() <> "/v1/keywords",
+        params: [glyph: glyph],
+        body: body,
+        finch: [name: Japanese.Finch],
+        headers:
+          [{"authorization", "Bearer " <> token}] ++
+            content_type ++ Japanese.HTTP.no_keepalive_headers(),
+        receive_timeout: 5_000,
+        retry: false,
+        redirect: false
+      ]
+
+      case Req.request(opts) do
+        {:ok, %Req.Response{status: 200, body: %{"glyph" => ^glyph, "label" => label}}}
+        when is_binary(label) or is_nil(label) ->
+          {:ok, label}
+
+        {:ok, %Req.Response{status: status}} ->
+          Logger.warning("jpdbalt keyword #{method} returned HTTP #{status}")
+          {:error, :unavailable}
+
+        {:error, exception} ->
+          Logger.warning("jpdbalt keyword #{method} failed: #{transport_reason(exception)}")
+          {:error, :unavailable}
+      end
+    else
+      {:error, :unavailable}
+    end
+  end
+
+  defp transport_reason(%{reason: reason}) when is_atom(reason), do: reason
+  defp transport_reason(exception), do: inspect(exception.__struct__)
 
   defp message(%{"message" => message}) when is_binary(message), do: message
   defp message(_), do: "jpdbalt rejected the request."

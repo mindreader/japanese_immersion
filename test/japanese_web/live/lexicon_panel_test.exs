@@ -539,6 +539,236 @@ defmodule JapaneseWeb.LexiconPanelTest do
     end
   end
 
+  describe "keyword editing" do
+    @describetag :tmp_dir
+
+    import Japanese.EditorFixtures
+
+    defp kanji_card(view, char \\ "鳴", card \\ "kanji") do
+      Mimic.expect(Lexicon, :lookup, fn ^char, [mode: :kanji] -> {:ok, fixture(card)} end)
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => char})
+    end
+
+    defp event(view, name, params),
+      do: view |> element("#lexicon-panel") |> render_hook(name, params)
+
+    defp nonce(view) do
+      [_, nonce] = Regex.run(~r/name="nonce" value="([^"]+)"/, render(view))
+      nonce
+    end
+
+    # Records any keyword call not expected otherwise; see refute_upstream/0.
+    defp no_upstream_writes do
+      test = self()
+      Mimic.stub(Lexicon, :get_keyword, fn glyph -> send(test, {:upstream, glyph}) end)
+      Mimic.stub(Lexicon, :put_keyword, fn glyph, _ -> send(test, {:upstream, glyph}) end)
+      Mimic.stub(Lexicon, :reset_keyword, fn glyph -> send(test, {:upstream, glyph}) end)
+    end
+
+    defp refute_upstream, do: refute_received({:upstream, _})
+
+    defp unlock(view) do
+      view |> element("#keyword-edit") |> render_click()
+      view |> form("#keyword-unlock-0", %{"unlock" => unlock()}) |> render_submit()
+    end
+
+    test "off: no Edit, and its events do nothing", %{conn: conn} do
+      view = open_page(conn)
+      kanji_card(view)
+      refute has_element?(view, "#keyword-edit")
+      no_upstream_writes()
+
+      for {name, params} <- [
+            {"keyword_edit", %{}},
+            {"keyword_unlock", %{"unlock" => unlock(), "nonce" => "x"}},
+            {"keyword_save", %{"label" => "cry", "nonce" => "x", "glyph" => "鳴"}},
+            {"keyword_reset", %{"nonce" => "x"}}
+          ] do
+        event(view, name, params)
+      end
+
+      refute has_element?(view, "form[phx-submit^=keyword]")
+      refute_upstream()
+    end
+
+    test "Edit is beside a kanji card's own keyword, set or not, and nowhere else",
+         %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir)
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "来訪者", [] -> {:ok, fixture("entry")} end)
+      lookup(view, "来訪者")
+      refute has_element?(view, "#keyword-edit")
+
+      kanji_card(view)
+      assert has_element?(view, "#keyword-edit", "Edit")
+
+      Mimic.expect(Lexicon, :lookup, fn "覀", [mode: :kanji] ->
+        {:ok, Map.put(fixture("kanji"), "keyword", nil) |> Map.put("character", "覀")}
+      end)
+
+      event(view, "kanji", %{"char" => "覀"})
+      assert has_element?(view, "#keyword-edit")
+    end
+
+    test "unlock, edit, save: the card's own glyph, then the card again",
+         %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir)
+      view = open_page(conn)
+      Mimic.expect(Lexicon, :lookup, fn "来訪者", [] -> {:ok, fixture("entry")} end)
+      lookup(view, "来訪者")
+      kanji_card(view)
+
+      view |> element("#keyword-edit") |> render_click()
+      assert has_element?(view, "#keyword-unlock-0 input[type=password][name=unlock]")
+      refute has_element?(view, "#keyword-unlock-0[phx-change]")
+
+      # A wrong secret: a generic failure, a fresh form, nothing sent.
+      no_upstream_writes()
+      html = view |> form("#keyword-unlock-0", %{"unlock" => token()}) |> render_submit()
+      assert html =~ "Couldn&#39;t unlock."
+      assert has_element?(view, "#keyword-unlock-1")
+      refute html =~ token()
+      refute_upstream()
+
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, "chirp"} end)
+      view |> form("#keyword-unlock-1", %{"unlock" => unlock()}) |> render_submit()
+      assert has_element?(view, ~s(input[name=label][value=chirp]))
+      assert has_element?(view, "button[phx-click=keyword_reset]")
+
+      Mimic.expect(Lexicon, :put_keyword, fn "鳴", "cry out" -> {:ok, "cry out"} end)
+
+      Mimic.expect(Lexicon, :lookup, fn "鳴", [mode: :kanji] ->
+        {:ok, Map.put(fixture("kanji"), "keyword", "cry out")}
+      end)
+
+      # A glyph in the event is ignored: it is the card's.
+      view
+      |> element("form[phx-submit=keyword_save]")
+      |> render_submit(%{"label" => "  cry out ", "glyph" => "口"})
+
+      refute has_element?(view, "form[phx-submit^=keyword]")
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      assert body(view) =~ "cry out"
+      refute render(view) =~ token()
+
+      # The word below is shown again from jpdbalt on the way Back.
+      Mimic.expect(Lexicon, :lookup, fn "来訪者", [] -> {:ok, fixture("entry")} end)
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+
+      # Still unlocked: Edit goes straight to the label.
+      kanji_card(view)
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, "cry out"} end)
+      view |> element("#keyword-edit") |> render_click()
+      assert has_element?(view, ~s(input[name=label][value="cry out"]))
+    end
+
+    test "reset and cancel", %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir)
+      view = open_page(conn)
+      kanji_card(view)
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, "cry out"} end)
+      unlock(view)
+
+      view |> element("button", "Cancel") |> render_click()
+      refute has_element?(view, "form[phx-submit^=keyword]")
+
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, "cry out"} end)
+      view |> element("#keyword-edit") |> render_click()
+      Mimic.expect(Lexicon, :reset_keyword, fn "鳴" -> {:ok, nil} end)
+      Mimic.expect(Lexicon, :lookup, fn "鳴", [mode: :kanji] -> {:ok, fixture("kanji")} end)
+      view |> element("button[phx-click=keyword_reset]") |> render_click()
+      refute has_element?(view, "form[phx-submit^=keyword]")
+      assert body(view) =~ "chirp"
+    end
+
+    test "a failed save is generic and keeps the card and the draft form",
+         %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir)
+      view = open_page(conn)
+      kanji_card(view)
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, nil} end)
+      unlock(view)
+      refute has_element?(view, "button[phx-click=keyword_reset]")
+
+      Mimic.expect(Lexicon, :put_keyword, fn "鳴", "cry" -> {:error, :unavailable} end)
+
+      html =
+        view |> element("form[phx-submit=keyword_save]") |> render_submit(%{"label" => "cry"})
+
+      assert html =~ "Couldn&#39;t save the keyword."
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert has_element?(view, "form[phx-submit=keyword_save] input[name=label][value=cry]")
+
+      # Nothing that isn't a label reaches jpdbalt.
+      no_upstream_writes()
+
+      for label <- ["  ", String.duplicate("あ", 171), "a\nb"] do
+        view |> element("form[phx-submit=keyword_save]") |> render_submit(%{"label" => label})
+      end
+
+      refute_upstream()
+    end
+
+    test "forged, stale and expired edits never reach jpdbalt", %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir, grant_ms: 50)
+      view = open_page(conn)
+      kanji_card(view)
+
+      # Not unlocked: no save or reset, whatever is sent.
+      view |> element("#keyword-edit") |> render_click()
+      locked_nonce = nonce(view)
+      no_upstream_writes()
+      event(view, "keyword_save", %{"label" => "cry", "nonce" => locked_nonce})
+      event(view, "keyword_reset", %{"nonce" => locked_nonce})
+      event(view, "keyword_unlock", %{"unlock" => unlock(), "nonce" => "forged"})
+      event(view, "keyword_unlock", %{"unlock" => [unlock()], "nonce" => locked_nonce})
+      # (the malformed one only counts as a failed try)
+      assert has_element?(view, "#keyword-unlock-1")
+      refute_upstream()
+
+      # Unlocked, but another card is shown now: the old edit is gone.
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, nil} end)
+      view |> form("#keyword-unlock-1", %{"unlock" => unlock()}) |> render_submit()
+      old_nonce = nonce(view)
+      kanji_card(view, "安", "a35_kanji_an")
+      refute has_element?(view, "form[phx-submit^=keyword]")
+      event(view, "keyword_save", %{"label" => "cry", "nonce" => old_nonce})
+      event(view, "keyword_reset", %{"nonce" => old_nonce})
+      refute_upstream()
+
+      # Back on 鳴 with a new edit, the old nonce still doesn't work.
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, nil} end)
+      view |> element("#keyword-edit") |> render_click()
+      event(view, "keyword_save", %{"label" => "cry", "nonce" => old_nonce})
+      event(view, "keyword_save", %{"label" => "cry"})
+      refute_upstream()
+
+      # Expired: back to unlocking.
+      Process.sleep(60)
+      html = event(view, "keyword_save", %{"label" => "cry", "nonce" => nonce(view)})
+      assert html =~ "Unlock again."
+      assert has_element?(view, "form[phx-submit=keyword_unlock]")
+      refute_upstream()
+    end
+
+    test "a new LiveView must unlock again", %{conn: conn, tmp_dir: dir} do
+      enable_editor!(dir)
+      view = open_page(conn)
+      kanji_card(view)
+      Mimic.stub(Lexicon, :get_keyword, fn "鳴" -> {:ok, nil} end)
+      unlock(view)
+      assert has_element?(view, "form[phx-submit=keyword_save]")
+
+      view = open_page(conn)
+      kanji_card(view)
+      view |> element("#keyword-edit") |> render_click()
+      assert has_element?(view, "form[phx-submit=keyword_unlock]")
+    end
+  end
+
   test "ruby_segments/2 and kanji_in/1" do
     assert LexiconPanel.ruby_segments("小[しょう] 学[がっ] 校[こう]", "小学校") ==
              [{"小", "しょう"}, {"学", "がっ"}, {"校", "こう"}]

@@ -43,6 +43,15 @@ if config_env() != :test do
 end
 
 if config_env() != :test do
+  # Optional editing of jpdbalt's personal kanji keywords from the
+  # dictionary: all three, or none. See Japanese.Lexicon.Editor.
+  config :japanese, Japanese.Lexicon.Editor,
+    token_file: System.get_env("JPDBALT_KEYWORD_TOKEN_FILE"),
+    unlock_file: System.get_env("JPDBALT_EDITOR_UNLOCK_FILE"),
+    origin: System.get_env("JPDBALT_EDITOR_ORIGIN")
+end
+
+if config_env() != :test do
   # The translation model chain: comma-separated "provider/model" entries,
   # tried in order until one answers, e.g.
   #   TRANSLATION_CHAIN=anthropic/claude-opus-5,openrouter/deepseek/deepseek-v4.1-flash

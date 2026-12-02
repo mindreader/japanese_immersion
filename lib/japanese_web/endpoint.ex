@@ -53,4 +53,27 @@ defmodule JapaneseWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug JapaneseWeb.Router
+
+  # Phoenix dispatches sockets before any plug above, so the keyword
+  # editor's Origin check (see Japanese.Lexicon.Editor) wraps the whole
+  # endpoint. With editing off, nothing changes (check_origin is false).
+  @impl Plug
+  def call(conn, opts) do
+    if socket_origin_ok?(conn) do
+      super(conn, opts)
+    else
+      conn |> Plug.Conn.send_resp(403, "Forbidden") |> Plug.Conn.halt()
+    end
+  end
+
+  @doc false
+  def socket_origin_ok?(%Plug.Conn{path_info: ["live", transport | _]} = conn)
+      when transport in ["websocket", "longpoll"] do
+    case Japanese.Lexicon.Editor.origin() do
+      nil -> true
+      origin -> Plug.Conn.get_req_header(conn, "origin") == [origin]
+    end
+  end
+
+  def socket_origin_ok?(_conn), do: true
 end
