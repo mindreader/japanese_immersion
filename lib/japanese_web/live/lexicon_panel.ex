@@ -633,7 +633,7 @@ defmodule JapaneseWeb.LexiconPanel do
     """
   end
 
-  # The unlock secret is only ever submitted: no phx-change, and the form is
+  # The passphrase is only ever submitted: no phx-change, and the form is
   # replaced after each try, so nothing keeps it.
   defp keyword_editor(%{editor: %{stage: :unlock}} = assigns) do
     ~H"""
@@ -649,8 +649,8 @@ defmodule JapaneseWeb.LexiconPanel do
         name="unlock"
         value=""
         autocomplete="off"
-        aria-label="Unlock secret"
-        placeholder="Unlock secret"
+        aria-label="Passphrase"
+        placeholder="Passphrase"
         class="min-w-0 flex-1 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-2 py-1"
       />
       <button

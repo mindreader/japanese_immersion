@@ -664,6 +664,35 @@ defmodule JapaneseWeb.LexiconPanelTest do
       assert has_element?(view, ~s(input[name=label][value="cry out"]))
     end
 
+    test "a passphrase is typed exactly as written in its file", %{conn: conn, tmp_dir: dir} do
+      phrase = " 鳴く鳥, «quiet» — please! "
+      enable_editor!(dir, unlock_file: secret_file!(dir, "phrase", phrase <> "\n"))
+      view = open_page(conn)
+      kanji_card(view)
+      view |> element("#keyword-edit") |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#keyword-unlock-0 input[type=password][placeholder=Passphrase])
+             )
+
+      no_upstream_writes()
+
+      for {typed, attempt} <- Enum.with_index([String.trim(phrase), phrase <> "\r\n", ""]) do
+        html =
+          view |> form("#keyword-unlock-#{attempt}", %{"unlock" => typed}) |> render_submit()
+
+        assert html =~ "Couldn&#39;t unlock."
+        refute html =~ "«quiet»"
+      end
+
+      refute_upstream()
+      Mimic.expect(Lexicon, :get_keyword, fn "鳴" -> {:ok, nil} end)
+      view |> form("#keyword-unlock-3", %{"unlock" => phrase}) |> render_submit()
+      assert has_element?(view, "form[phx-submit=keyword_save]")
+      refute render(view) =~ "«quiet»"
+    end
+
     test "reset and cancel", %{conn: conn, tmp_dir: dir} do
       enable_editor!(dir)
       view = open_page(conn)

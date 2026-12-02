@@ -4,13 +4,14 @@ defmodule Japanese.Lexicon.Editor do
   panel (`JapaneseWeb.LexiconPanel`).
 
   The reader has no user accounts, so editing is guarded by its own unlock
-  secret, entered in the panel, and only offered when all of these are set:
+  passphrase, typed in the panel, and only offered when all of these are
+  set:
 
     * `JPDBALT_KEYWORD_TOKEN_FILE` - the bearer token of jpdbalt's keyword
       API (`jpdbalt-server --keyword-token-file`). Sent only from this
       server to jpdbalt, never to a browser.
-    * `JPDBALT_EDITOR_UNLOCK_FILE` - the unlock secret, a different token.
-      Never sent to jpdbalt.
+    * `JPDBALT_EDITOR_UNLOCK_FILE` - the unlock passphrase, different from
+      the token. Never sent to jpdbalt.
     * `JPDBALT_EDITOR_ORIGIN` - the reader's own origin as browsers send it,
       e.g. `https://japanese.example.net` or, for development,
       `http://127.0.0.1:4000`: scheme and host (and port, unless the
@@ -18,9 +19,13 @@ defmodule Japanese.Lexicon.Editor do
 
   `JPDBALT_URL` must be HTTPS, or HTTP to a literal loopback address.
 
-  Each secret file holds one token of at least 32 base64url characters
-  (`A-Z a-z 0-9 - _`), optionally ending in a newline, and must not be
-  readable by group or others (mode 0600 or 0400, owned by the service
+  The token file holds one token of at least 32 base64url characters
+  (`A-Z a-z 0-9 - _`), optionally ending in a newline (LF). The passphrase
+  file holds one line of UTF-8 text: anything but control characters and
+  line breaks, not only spaces, at most 256 bytes, optionally ending in one
+  LF or CRLF. It is used exactly as written, spaces and punctuation
+  included, and typed the same way to unlock. Use a long phrase used
+  nowhere else. Both files must not be readable by group or others (mode 0600 or 0400, owned by the service
   user). The one exception is a systemd credential of the
   `japanese-immersion` service (`LoadCredential=`), passed as
   `$CREDENTIALS_DIRECTORY/NAME`: exactly
@@ -29,11 +34,12 @@ defmodule Japanese.Lexicon.Editor do
   root:root 0500 or 0550 under root-owned `/run` and `/run/credentials`, and
   the file a plain root:root 0440 file (no symlinks anywhere). The reader
   doesn't get around the OS: if systemd doesn't let the service read it, it
-  still can't. Make two distinct random ones, e.g.
+  still can't. For example, with an editor (so the phrase is never on a
+  command line):
 
       umask 077
       head -c 32 /dev/urandom | basenc --base64url | tr -d = > keyword-token
-      head -c 32 /dev/urandom | basenc --base64url | tr -d = > editor-unlock
+      $EDITOR editor-unlock
 
   and give jpdbalt-server the same keyword token file. Any of the three
   variables set but the whole not valid leaves editing off, with a warning
@@ -91,8 +97,8 @@ defmodule Japanese.Lexicon.Editor do
         :disabled
 
       {token_file, unlock_file, origin} ->
-        with {:ok, token} <- secret(token_file, "JPDBALT_KEYWORD_TOKEN_FILE"),
-             {:ok, unlock} <- secret(unlock_file, "JPDBALT_EDITOR_UNLOCK_FILE"),
+        with {:ok, token} <- secret(token_file, "JPDBALT_KEYWORD_TOKEN_FILE", :token),
+             {:ok, unlock} <- secret(unlock_file, "JPDBALT_EDITOR_UNLOCK_FILE", :passphrase),
              :ok <- distinct(token, unlock),
              {:ok, origin} <- origin(origin),
              :ok <- upstream(lexicon_url) do
@@ -115,12 +121,19 @@ defmodule Japanese.Lexicon.Editor do
   @spec origin() :: String.t() | nil
   def origin, do: state() && state().origin
 
-  @doc "Whether `secret` is the unlock secret (constant time)."
+  @doc """
+  Whether `phrase` is the unlock passphrase, exactly as typed (constant
+  time). Anything that couldn't be a passphrase is not compared.
+  """
   @spec unlock?(term()) :: boolean()
-  def unlock?(secret) when is_binary(secret) do
+  def unlock?(phrase) when is_binary(phrase) do
     case state() do
-      %{unlock_hash: hash} -> Plug.Crypto.secure_compare(:crypto.hash(:sha256, secret), hash)
-      nil -> false
+      %{unlock_hash: hash} ->
+        passphrase?(phrase) and
+          Plug.Crypto.secure_compare(:crypto.hash(:sha256, phrase), hash)
+
+      nil ->
+        false
     end
   end
 
@@ -136,24 +149,67 @@ defmodule Japanese.Lexicon.Editor do
 
   defp state, do: :persistent_term.get(@key, nil)
 
-  defp secret(path, name) when path in [nil, ""], do: {:error, "#{name} is not set"}
+  defp secret(path, name, _kind) when path in [nil, ""], do: {:error, "#{name} is not set"}
 
-  defp secret(path, name) do
+  defp secret(path, name, kind) do
     private? = fn -> private_file?(path) end
 
     with true <-
            credential?(path, System.get_env("CREDENTIALS_DIRECTORY"), &File.lstat/1) ||
              private?.() || {:error, "#{name} is readable by others"},
-         {:ok, contents} <- File.read(path),
-         token = String.replace_suffix(contents, "\n", ""),
-         true <-
-           Regex.match?(~r/\A[A-Za-z0-9_-]{32,}\z/, token) || {:error, "#{name} is not a token"} do
-      {:ok, token}
+         {:ok, contents} <- read(path, kind) do
+      parse(contents, name, kind)
     else
       {:error, problem} when is_binary(problem) -> {:error, problem}
       _ -> {:error, "#{name} can't be read"}
     end
   end
+
+  @max_passphrase 256
+
+  # A passphrase file is read only as far as the longest valid one, plus a
+  # line break and a byte to tell it is too long.
+  defp read(path, :token), do: File.read(path)
+
+  defp read(path, :passphrase) do
+    File.open(path, [:read, :binary], fn file ->
+      case IO.binread(file, @max_passphrase + 3) do
+        data when is_binary(data) -> data
+        _eof_or_error -> ""
+      end
+    end)
+  end
+
+  defp parse(contents, name, :token) do
+    token = String.replace_suffix(contents, "\n", "")
+
+    if Regex.match?(~r/\A[A-Za-z0-9_-]{32,}\z/, token),
+      do: {:ok, token},
+      else: {:error, "#{name} is not a token (32 or more of A-Z a-z 0-9 - _)"}
+  end
+
+  defp parse(contents, name, :passphrase) do
+    phrase =
+      cond do
+        String.ends_with?(contents, "\r\n") -> binary_part(contents, 0, byte_size(contents) - 2)
+        String.ends_with?(contents, "\n") -> binary_part(contents, 0, byte_size(contents) - 1)
+        true -> contents
+      end
+
+    if passphrase?(phrase),
+      do: {:ok, phrase},
+      else: {:error, "#{name} is not a passphrase (one line of text, at most 256 bytes)"}
+  end
+
+  @doc false
+  # One line of text, not blank, ≤256 bytes, as is: no trimming or other
+  # changes, so the file and what's typed must match byte for byte.
+  def passphrase?(phrase) when is_binary(phrase) do
+    byte_size(phrase) <= @max_passphrase and String.valid?(phrase) and
+      String.trim(phrase) != "" and not Regex.match?(~r/[\p{Cc}\p{Zl}\p{Zp}]/u, phrase)
+  end
+
+  def passphrase?(_phrase), do: false
 
   # A regular file no one else can read (the rule for any other path).
   defp private_file?(path) do
@@ -194,7 +250,9 @@ defmodule Japanese.Lexicon.Editor do
 
   defp root_dir?(_stat, _rule), do: false
 
-  defp distinct(same, same), do: {:error, "the keyword token and the unlock secret are the same"}
+  defp distinct(same, same),
+    do: {:error, "the keyword token and the unlock passphrase are the same"}
+
   defp distinct(_token, _unlock), do: :ok
 
   defp origin(origin) when origin in [nil, ""], do: {:error, "JPDBALT_EDITOR_ORIGIN is not set"}

@@ -30,7 +30,7 @@ defmodule Japanese.Lexicon.EditorTest do
           {[token_file: Path.join(dir, "missing")], @upstream},
           {[token_file: dir], @upstream},
           {[token_file: short], @upstream},
-          {[unlock_file: spaced], @upstream},
+          {[token_file: spaced], @upstream},
           {[unlock_file: shared], @upstream},
           {[token_file: same], @upstream},
           {[origin: "http://reader.example"], @upstream},
@@ -78,6 +78,100 @@ defmodule Japanese.Lexicon.EditorTest do
   test "the unlock secret is filtered from logged event parameters" do
     assert Phoenix.Logger.filter_values(%{"unlock" => "s", "nonce" => "n"}) ==
              %{"unlock" => "[FILTERED]", "nonce" => "n"}
+  end
+
+  describe "the unlock passphrase" do
+    defp load_phrase(dir, contents) do
+      unlock_file = secret_file!(dir, "phrase", contents)
+      Editor.load(editor_config(dir, unlock_file: unlock_file), @upstream)
+    end
+
+    test "one line of text, used exactly as written", %{tmp_dir: dir} do
+      for {contents, phrase} <- [
+            {"correct horse battery staple", "correct horse battery staple"},
+            {"correct horse battery staple\n", "correct horse battery staple"},
+            {"correct horse battery staple\r\n", "correct horse battery staple"},
+            {"  spaced, out: with punctuation! ", "  spaced, out: with punctuation! "},
+            {"鳴く鳥は «遠く» へ — 飛ぶ\n", "鳴く鳥は «遠く» へ — 飛ぶ"},
+            {"x", "x"},
+            {String.duplicate("あ", 85) <> "a\r\n", String.duplicate("あ", 85) <> "a"}
+          ] do
+        assert {:ok, state} = load_phrase(dir, contents), inspect(contents)
+        assert state.unlock_hash == :crypto.hash(:sha256, phrase)
+      end
+    end
+
+    test "anything else is not a passphrase, and says so", %{tmp_dir: dir} do
+      for contents <- [
+            "",
+            "\n",
+            "\r\n",
+            "   \n",
+            "　\t",
+            "two\nlines",
+            "ends twice\n\n",
+            "ends twice\r\n\r\n",
+            "carriage\r",
+            "tab\tinside",
+            "nul" <> <<0>>,
+            "line\u2028separator",
+            "para\u2029separator",
+            "next\u0085line",
+            <<0xFF, 0xFE, ?a>>,
+            String.duplicate("a", 257),
+            String.duplicate("a", 257) <> "\n",
+            String.duplicate("a", 10_000)
+          ] do
+        assert {:error, problem} = load_phrase(dir, contents), inspect(contents)
+
+        assert problem ==
+                 "JPDBALT_EDITOR_UNLOCK_FILE is not a passphrase (one line of text, at most 256 bytes)"
+      end
+
+      assert {:ok, _} = load_phrase(dir, String.duplicate("a", 256) <> "\r\n")
+    end
+
+    test "the token stays a strict machine token", %{tmp_dir: dir} do
+      for contents <- [
+            token() <> "\r\n",
+            token() <> " ",
+            " " <> token(),
+            token() <> "\n\n",
+            "correct horse battery staple and then some"
+          ] do
+        token_file = secret_file!(dir, "token", contents)
+
+        assert {:error, "JPDBALT_KEYWORD_TOKEN_FILE is not a token" <> _} =
+                 Editor.load(editor_config(dir, token_file: token_file), @upstream)
+      end
+    end
+
+    test "the passphrase and the token must differ", %{tmp_dir: dir} do
+      assert {:error, "the keyword token and the unlock passphrase are the same"} =
+               load_phrase(dir, token() <> "\r\n")
+    end
+
+    test "typed: exactly the phrase, nothing trimmed or changed", %{tmp_dir: dir} do
+      phrase = "  鳴く鳥が, «quiet» — café! "
+      enable_editor!(dir, unlock_file: secret_file!(dir, "phrase", phrase <> "\r\n"))
+
+      assert Editor.unlock?(phrase)
+
+      for typed <- [
+            String.trim(phrase),
+            phrase <> "\n",
+            phrase <> "\r\n",
+            " " <> phrase,
+            String.replace(phrase, "«", "\""),
+            :unicode.characters_to_nfd_binary(phrase),
+            <<0xFF>> <> phrase,
+            String.duplicate("a", 300),
+            "",
+            nil
+          ] do
+        refute Editor.unlock?(typed), inspect(typed)
+      end
+    end
   end
 
   describe "systemd credentials" do
