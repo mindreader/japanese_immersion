@@ -1,0 +1,56 @@
+{
+  "character": "堇",
+  "codepoint": "U+5807",
+  "components": [],
+  "estimated_frequency": null,
+  "grade": null,
+  "in_kanjidic": false,
+  "jlpt": null,
+  "kanji_reading": null,
+  "keyword": null,
+  "kind": "kanji",
+  "kunyomi": [],
+  "meanings": [],
+  "newspaper_rank": null,
+  "onyomi": [],
+  "reading_mix": {
+    "major": [],
+    "rare": []
+  },
+  "strokes": null,
+  "tags": [],
+  "used_in_kanji": [
+    {
+      "character": "謹",
+      "direct": true,
+      "meaning": "discreet",
+      "newspaper_rank": 2068
+    },
+    {
+      "character": "槿",
+      "direct": true,
+      "meaning": "rose of Sharon",
+      "newspaper_rank": null
+    },
+    {
+      "character": "瑾",
+      "direct": true,
+      "meaning": "jewel",
+      "newspaper_rank": null
+    },
+    {
+      "character": "覲",
+      "direct": true,
+      "meaning": "see",
+      "newspaper_rank": null
+    },
+    {
+      "character": "饉",
+      "direct": true,
+      "meaning": "hunger",
+      "newspaper_rank": null
+    }
+  ],
+  "vocabulary": [],
+  "vocabulary_total": 0
+}

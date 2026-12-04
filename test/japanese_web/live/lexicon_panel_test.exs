@@ -435,6 +435,76 @@ defmodule JapaneseWeb.LexiconPanelTest do
       refute parts =~ "<ruby>"
     end
 
+    test "a component with no KANJIDIC entry of its own: 饉 -> 堇 card -> host -> Back -> Back",
+         %{conn: conn} do
+      view = open_page(conn)
+
+      # 饉 is a real card; 堇 is the minimal kanji card jpdbalt gives a named
+      # KanjiVG component without KANJIDIC (its hosts are real).
+      Mimic.expect(Lexicon, :lookup, fn "饉", [mode: :kanji] -> {:ok, fixture("a55_kanji_kin")} end)
+
+      Mimic.expect(Lexicon, :lookup, fn "堇", [mode: :kanji] ->
+        {:ok, fixture("a55_kanji_kin_component")}
+      end)
+
+      Mimic.expect(Lexicon, :lookup, fn "謹", [mode: :kanji] -> {:ok, fixture("kanji")} end)
+
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "饉"})
+      assert has_element?(view, "details#composed-of-饉 summary", "Composed of (2)")
+
+      view
+      |> element(~s(details#composed-of-饉 button[phx-click=kanji][phx-value-char="堇"]))
+      |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      card = body(view)
+      assert card =~ ~s(<div class="font-serif text-6xl">堇</div>)
+      refute card =~ "No dictionary entry"
+      refute has_element?(view, "details#composed-of-堇")
+      refute has_element?(view, "#lexicon-panel button[phx-click=used_in]")
+      assert has_element?(view, "details#used-in-kanji-堇 summary", "Used in kanji (5)")
+
+      hosts = view |> element("details#used-in-kanji-堇") |> render()
+
+      positions =
+        for char <- ~w(謹 槿 瑾 覲 饉),
+            do: elem(:binary.match(hosts, ~s(phx-value-char="#{char}")), 0)
+
+      assert positions == Enum.sort(positions)
+
+      view
+      |> element(~s(details#used-in-kanji-堇 button[phx-value-char="謹"]))
+      |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"3\"]")
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "details#used-in-kanji-堇 summary", "Used in kanji (5)")
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert has_element?(view, "details#composed-of-饉")
+    end
+
+    test "before jpdbalt has such cards, the 堇 link is a not-found view and Back still works",
+         %{conn: conn} do
+      view = open_page(conn)
+
+      Mimic.expect(Lexicon, :lookup, fn "饉", [mode: :kanji] -> {:ok, fixture("a55_kanji_kin")} end)
+
+      Mimic.expect(Lexicon, :lookup, fn "堇", [mode: :kanji] -> {:error, :not_found} end)
+
+      view |> element("#lexicon-panel") |> render_hook("kanji", %{"char" => "饉"})
+
+      view
+      |> element(~s(details#composed-of-饉 button[phx-value-char="堇"]))
+      |> render_click()
+
+      assert body(view) =~ "No dictionary entry for “堇”."
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "details#composed-of-饉")
+    end
+
     test "Used in kanji: collapsed, counted, in order; part -> card -> host -> Back -> Back",
          %{conn: conn} do
       view = open_page(conn)

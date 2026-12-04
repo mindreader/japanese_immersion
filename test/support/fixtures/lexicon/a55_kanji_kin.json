@@ -1,0 +1,133 @@
+{
+  "character": "饉",
+  "codepoint": "U+9949",
+  "components": [
+    {
+      "element": "⻞",
+      "meaning": null
+    },
+    {
+      "element": "堇",
+      "meaning": null
+    }
+  ],
+  "estimated_frequency": {
+    "band": "rare",
+    "rank": 3094
+  },
+  "grade": null,
+  "in_kanjidic": true,
+  "jlpt": null,
+  "kanji_reading": null,
+  "keyword": "hunger",
+  "kind": "kanji",
+  "kunyomi": [
+    "う.える"
+  ],
+  "meanings": [
+    "hunger"
+  ],
+  "newspaper_rank": null,
+  "onyomi": [
+    "キン"
+  ],
+  "reading_mix": {
+    "major": [
+      {
+        "example": {
+          "reading": "ききん",
+          "spelling": "飢饉"
+        },
+        "kana": "きん",
+        "share": 1.0
+      }
+    ],
+    "rare": []
+  },
+  "strokes": 20,
+  "tags": [],
+  "used_in_kanji": [],
+  "vocabulary": [
+    {
+      "gloss": "famine",
+      "id": {
+        "reading": "ききん",
+        "seq": 1591080,
+        "spelling": "飢饉"
+      },
+      "ruby": "飢[き] 饉[きん]",
+      "word_rank": 16059
+    },
+    {
+      "gloss": "great famine",
+      "id": {
+        "reading": "だいききん",
+        "seq": 2141950,
+        "spelling": "大飢饉"
+      },
+      "ruby": "大[だい] 飢[き] 饉[きん]",
+      "word_rank": 53609
+    },
+    {
+      "gloss": "Great Tempo Famine",
+      "id": {
+        "reading": "てんぽうのだいききん",
+        "seq": 2100060,
+        "spelling": "天保の大飢饉"
+      },
+      "ruby": "天[てん] 保[ぽう] の 大[だい] 飢[き] 饉[きん]",
+      "word_rank": 123126
+    },
+    {
+      "gloss": "impoverishment of farmers because of a bumper harvest",
+      "id": {
+        "reading": "ほうさくききん",
+        "seq": 2053500,
+        "spelling": "豊作飢饉"
+      },
+      "ruby": "豊[ほう] 作[さく] 飢[き] 饉[きん]",
+      "word_rank": 140850
+    },
+    {
+      "gloss": "drought",
+      "id": {
+        "reading": "みずききん",
+        "seq": 1737360,
+        "spelling": "水飢饉"
+      },
+      "ruby": "水[みず] 飢[き] 饉[きん]",
+      "word_rank": 149826
+    },
+    {
+      "gloss": "Kyōhō famine (1732)",
+      "id": {
+        "reading": "きょうほうのききん",
+        "seq": 5745055,
+        "spelling": "享保の飢饉"
+      },
+      "ruby": "享[きょう] 保[ほう] の 飢[き] 饉[きん]",
+      "word_rank": null
+    },
+    {
+      "gloss": "Tenpō famine (1833-1836)",
+      "id": {
+        "reading": "てんぽうのききん",
+        "seq": 5745057,
+        "spelling": "天保の飢饉"
+      },
+      "ruby": "天[てん] 保[ぽう] の 飢[き] 饉[きん]",
+      "word_rank": null
+    },
+    {
+      "gloss": "Tenmei famine (1782-1787)",
+      "id": {
+        "reading": "てんめいのききん",
+        "seq": 5745056,
+        "spelling": "天明の飢饉"
+      },
+      "ruby": "天[てん] 明[めい] の 飢[き] 饉[きん]",
+      "word_rank": null
+    }
+  ],
+  "vocabulary_total": 8
+}
