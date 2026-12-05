@@ -1,0 +1,84 @@
+{
+  "composed_of": [
+    {
+      "gloss": "scab",
+      "id": {
+        "reading": "ふくれ",
+        "seq": 2789850,
+        "spelling": "膨れ"
+      }
+    }
+  ],
+  "id": {
+    "reading": "ふくれる",
+    "seq": 1602550,
+    "spelling": "膨れる"
+  },
+  "inflection": null,
+  "kanji_keywords": {
+    "膨": "swell"
+  },
+  "kind": "entry",
+  "rank": 8942,
+  "ruby": "膨[ふく] れる",
+  "senses": [
+    {
+      "glosses": [
+        "to swell (out)",
+        "to expand",
+        "to be inflated",
+        "to distend",
+        "to bulge"
+      ],
+      "no": 1,
+      "tags": [
+        "v1",
+        "vi"
+      ]
+    },
+    {
+      "glosses": [
+        "to get cross",
+        "to get sulky",
+        "to pout"
+      ],
+      "no": 2,
+      "tags": [
+        "v1",
+        "vi"
+      ]
+    }
+  ],
+  "spelling_shares": [
+    {
+      "id": {
+        "reading": "ふくれる",
+        "seq": 1602550,
+        "spelling": "膨れる"
+      },
+      "kana_evidence": false,
+      "percent": 64.46817665366487,
+      "rank": 8942,
+      "spelling": "膨れる"
+    },
+    {
+      "id": null,
+      "kana_evidence": true,
+      "percent": 29.61245889268162,
+      "rank": 19585,
+      "spelling": "ふくれる"
+    },
+    {
+      "id": {
+        "reading": "ふくれる",
+        "seq": 1602550,
+        "spelling": "脹れる"
+      },
+      "kana_evidence": false,
+      "percent": 5.919364453653521,
+      "rank": 98377,
+      "spelling": "脹れる"
+    }
+  ],
+  "vocabulary": []
+}

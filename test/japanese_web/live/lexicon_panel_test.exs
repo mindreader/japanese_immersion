@@ -868,6 +868,110 @@ defmodule JapaneseWeb.LexiconPanelTest do
     end
   end
 
+  describe "a word looked up in another form (display_form)" do
+    @canonical %{"seq" => 1_602_550, "spelling" => "膨れる", "reading" => "ふくれる"}
+
+    defp lookup_fukureru(view, change \\ & &1) do
+      Mimic.expect(Lexicon, :lookup, fn "ふくれる", [] ->
+        {:ok, change.(fixture("a57_lookup_fukureru"))}
+      end)
+
+      lookup(view, "ふくれる")
+    end
+
+    defp heading(view), do: view |> element("#lexicon-panel-body > div:first-child") |> render()
+
+    test "the heading is the form looked up, with its own rank and no ruby", %{conn: conn} do
+      view = open_page(conn)
+      lookup_fukureru(view)
+
+      heading = heading(view)
+      assert heading =~ "ふくれる"
+      assert heading =~ "#19,585"
+      refute heading =~ "<ruby>"
+      refute body(view) =~ "#8,942"
+
+      # Everything else is the canonical word's.
+      assert has_element?(view, ~s(#lexicon-panel button[phx-click=kanji][phx-value-char="膨"]))
+      assert body(view) =~ ~r/Spellings.*膨れる/s
+
+      assert has_element?(
+               view,
+               ~s(button[phx-click=entry_words][phx-value-seq="1602550"][phx-value-spelling="膨れる"][phx-value-reading="ふくれる"]),
+               "Words containing 膨れる"
+             )
+    end
+
+    test "kept when the same word's vocabulary is fetched, which comes without it",
+         %{conn: conn} do
+      view = open_page(conn)
+      lookup_fukureru(view)
+
+      Mimic.expect(Lexicon, :entry, fn id, [vocabulary: true] ->
+        assert id == %{"seq" => "1602550", "spelling" => "膨れる", "reading" => "ふくれる"}
+        words = fixture("a57_entry_fukureru_words")
+        refute Map.has_key?(words, "display_form")
+        {:ok, words}
+      end)
+
+      view |> element("button[phx-click=entry_words]") |> render_click()
+
+      assert has_element?(view, "#lexicon-panel[data-depth=\"2\"]")
+      assert body(view) =~ "Words containing 膨れる"
+      assert heading(view) =~ "ふくれる"
+      assert heading(view) =~ "#19,585"
+      refute heading(view) =~ "<ruby>"
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+      assert has_element?(view, "#lexicon-panel[data-depth=\"1\"]")
+      assert heading(view) =~ "#19,585"
+    end
+
+    test "not carried to another word, or by a plain entry", %{conn: conn} do
+      view = open_page(conn)
+      lookup_fukureru(view)
+      other = %{"seq" => "1602550", "spelling" => "脹れる", "reading" => "ふくれる"}
+
+      Mimic.expect(Lexicon, :entry, fn ^other, [vocabulary: true] ->
+        {:ok, %{fixture("a57_entry_fukureru_words") | "id" => Map.put(other, "seq", 1_602_550)}}
+      end)
+
+      view |> element("#lexicon-panel") |> render_hook("entry_words", other)
+      refute heading(view) =~ "#19,585"
+      assert heading(view) =~ "<ruby>"
+
+      view |> element(~s(#lexicon-panel button[aria-label=Back])) |> render_click()
+
+      Mimic.expect(Lexicon, :entry, fn _id, [vocabulary: false] ->
+        {:ok, fixture("a57_entry_fukureru_words") |> Map.delete("vocabulary")}
+      end)
+
+      view |> element("#lexicon-panel") |> render_hook("entry", @canonical)
+      assert heading(view) =~ "<ruby>"
+      assert heading(view) =~ "#8,942"
+    end
+
+    test "absent, malformed or the canonical spelling: the canonical heading", %{conn: conn} do
+      view = open_page(conn)
+
+      for change <- [
+            &Map.delete(&1, "display_form"),
+            &Map.put(&1, "display_form", %{"spelling" => "膨れる", "rank" => 1}),
+            &Map.put(&1, "display_form", %{"spelling" => "ふくれる", "rank" => "19585"}),
+            &Map.put(&1, "display_form", %{"spelling" => ""}),
+            &Map.put(&1, "display_form", "ふくれる")
+          ] do
+        lookup_fukureru(view, change)
+        assert heading(view) =~ "<ruby>膨<rt>ふく</rt></ruby>れる"
+        assert heading(view) =~ "#8,942"
+      end
+
+      lookup_fukureru(view, &put_in(&1, ["display_form", "rank"], nil))
+      assert heading(view) =~ "ふくれる"
+      refute heading(view) =~ "#"
+    end
+  end
+
   test "ruby_segments/2 and kanji_in/1" do
     assert LexiconPanel.ruby_segments("小[しょう] 学[がっ] 校[こう]", "小学校") ==
              [{"小", "しょう"}, {"学", "がっ"}, {"校", "こう"}]

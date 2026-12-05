@@ -45,8 +45,10 @@ defmodule JapaneseWeb.LexiconPanel do
   def handle_event("entry", params, socket),
     do: {:noreply, open(socket, {:entry, id(params), false})}
 
-  def handle_event("entry_words", params, socket),
-    do: {:noreply, open(socket, {:entry, id(params), true})}
+  def handle_event("entry_words", params, socket) do
+    id = id(params)
+    {:noreply, open(socket, {:entry, id, true}, carried_display_form(socket, id))}
+  end
 
   def handle_event("kanji", %{"char" => char} = params, socket),
     do: {:noreply, open(socket, {:kanji, char, params["kana"]})}
@@ -142,7 +144,19 @@ defmodule JapaneseWeb.LexiconPanel do
   def handle_event("keyword_" <> _, _params, socket), do: {:noreply, socket}
 
   defp open(socket, request) do
-    view = %{key: socket.assigns.next_key, request: request, result: run(request), stale: false}
+    open(socket, request, nil)
+  end
+
+  # `display_form`: one to keep from the view this opens from (see
+  # carried_display_form/2), for a result that comes without it.
+  defp open(socket, request, display_form) do
+    view = %{
+      key: socket.assigns.next_key,
+      request: request,
+      result: run(request, display_form),
+      display_form: display_form,
+      stale: false
+    }
 
     socket
     |> assign(:views, Enum.take([view | socket.assigns.views], @max_depth))
@@ -151,7 +165,9 @@ defmodule JapaneseWeb.LexiconPanel do
   end
 
   # A view whose keywords may have changed since it was shown, run again.
-  defp fresh(%{stale: true} = view), do: %{view | result: run(view.request), stale: false}
+  defp fresh(%{stale: true} = view),
+    do: %{view | result: run(view.request, view.display_form), stale: false}
+
   defp fresh(view), do: view
 
   # The kanji card shown now, if it can be edited: its view key and glyph.
@@ -214,7 +230,7 @@ defmodule JapaneseWeb.LexiconPanel do
   # Saved or reset: this card again, and the history when Back reaches it.
   defp keyword_changed(socket, {:ok, _label}) do
     [current | previous] = socket.assigns.views
-    current = %{current | result: run(current.request)}
+    current = %{current | result: run(current.request, current.display_form)}
     previous = Enum.map(previous, &%{&1 | stale: true})
     assign(socket, views: [current | previous], editor: nil)
   end
@@ -226,6 +242,39 @@ defmodule JapaneseWeb.LexiconPanel do
   defp valid_label?(label) do
     label != "" and byte_size(label) <= 512 and String.valid?(label) and
       not Regex.match?(~r/\p{Cc}/u, label)
+  end
+
+  defp run(request, nil), do: run(request)
+
+  defp run({:entry, %{} = id, _} = request, display_form) do
+    case run(request) do
+      {:ok, %{"kind" => "entry", "id" => result_id} = result} ->
+        if same_word?(result_id, id),
+          do: {:ok, Map.put_new(result, "display_form", display_form)},
+          else: {:ok, result}
+
+      other ->
+        other
+    end
+  end
+
+  # The form a word was looked up in (e.g. kana for a word usually written
+  # in kanji) comes only with that lookup, never from /v1/entry. Opening the
+  # same word's vocabulary from it keeps it, taken from the server-side view
+  # being shown, never from the browser.
+  defp carried_display_form(socket, id) do
+    case socket.assigns.views do
+      [%{result: {:ok, %{"kind" => "entry", "id" => shown} = result}} | _] ->
+        if same_word?(shown, id), do: display_form(result)
+
+      _ ->
+        nil
+    end
+  end
+
+  # Event ids carry the seq as a string.
+  defp same_word?(%{} = a, %{} = b) do
+    Enum.all?(~w(seq spelling reading), &(to_string(a[&1]) == to_string(b[&1])))
   end
 
   defp run({:lookup, q}), do: Lexicon.lookup(q, [])
@@ -405,11 +454,16 @@ defmodule JapaneseWeb.LexiconPanel do
         kanji: kanji_in(spelling),
         keywords: kanji_keywords(assigns.result),
         parts: composed_of(assigns.result),
-        shares: assigns.result["spelling_shares"] || []
+        shares: assigns.result["spelling_shares"] || [],
+        display_form: display_form(assigns.result)
       )
 
     ~H"""
-    <div class="flex items-start gap-3">
+    <div :if={@display_form} class="flex items-start gap-3">
+      <div class="font-serif text-4xl leading-relaxed">{@display_form["spelling"]}</div>
+      <.rank rank={@display_form["rank"]} class="ml-auto mt-3" />
+    </div>
+    <div :if={!@display_form} class="flex items-start gap-3">
       <div>
         <div class="font-serif text-4xl leading-relaxed">
           <.ruby ruby={@result["ruby"]} text={@spelling} />
@@ -937,6 +991,18 @@ defmodule JapaneseWeb.LexiconPanel do
   defp escape(text), do: text |> Phoenix.HTML.html_escape() |> safe()
 
   defp safe({:safe, iodata}), do: iodata
+
+  # The form the word was looked up in, when jpdbalt says it is this word's
+  # but not its spelling (`display_form`): shown as the heading with its own
+  # rank, without ruby. Everything else stays the canonical word's.
+  defp display_form(
+         %{"display_form" => %{"spelling" => spelling, "rank" => rank} = form} = result
+       )
+       when is_binary(spelling) and spelling != "" and (is_integer(rank) or is_nil(rank)) do
+    if spelling != result["id"]["spelling"], do: form
+  end
+
+  defp display_form(_result), do: nil
 
   defp rank(assigns) do
     assigns = assign_new(assigns, :class, fn -> nil end)
